@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 200" fill="none">
+  <title>Bronz askıda, beli oturan kadın blazer ceketi</title>
+  <defs>
+    <linearGradient id="silk">
+      <stop stop-color="#F4F1EA"/>
+      <stop offset=".28" stop-color="#FAF9F6"/>
+      <stop offset=".5" stop-color="#F4F1EA"/>
+      <stop offset=".76" stop-color="#FAF9F6"/>
+      <stop offset="1" stop-color="#F4F1EA"/>
+    </linearGradient>
+    <g id="sleeve">
+      <path fill="url(#silk)" d="M74 55C62 58 60 66 57 81L50 113Q48 119 48 125L41 169Q48 173 58 173L69 129Q72 123 72 117L80 88Z"/>
+      <path d="M43 159Q51 163 60 163M53 111Q55 116 59 118M51 123Q56 120 61 121M68 81Q65 99 60 110" stroke-width=".75" opacity=".55"/>
+      <path d="M46 165l-.5 2" stroke-width="1.6"/>
+    </g>
+    <g id="tailoring">
+      <path d="M77 88C82 101 88 113 86 126S77 160 77 176" stroke-width=".85" opacity=".58"/>
+      <path d="M92 94L95 117 92 135" stroke-width=".8"/>
+      <path d="M74 136L95 141 94 145 73 140Z" fill="#F4F1EA" stroke-width=".95"/>
+      <path d="M74 145Q70 157 70 170M79 98Q84 106 88 109" stroke-width=".7" opacity=".42"/>
+    </g>
+  </defs>
+  <ellipse cx="110" cy="191" rx="55" ry="2.2" fill="#8C6D53" opacity=".1"/>
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <path stroke="#8C6D53" stroke-width="2.4" d="M101 16a9 9 0 1 1 14 7.5Q110 27 110 32V37M68 57Q76 50 110 37Q144 50 152 57"/>
+    <g stroke="#141413" stroke-width="1.25">
+      <use href="#sleeve"/>
+      <use href="#sleeve" transform="translate(220) scale(-1 1)"/>
+      <path fill="url(#silk)" d="M96 43C86 50 73 52 66 60Q74 74 72 91C73 101 80 111 78 124C76 137 64 153 62 178C88 185 103 183 110 172C117 183 132 185 158 178C156 153 144 137 142 124C140 111 147 101 148 91Q146 74 154 60C147 52 134 50 124 43Q110 39 96 43Z"/>
+      <path fill="#F4F1EA" d="M96 43Q110 39 124 43L110 111Z"/>
+      <path d="M98 48Q110 45 122 48M110 48V93" stroke-width=".75" opacity=".55"/>
+      <use href="#tailoring"/>
+      <use href="#tailoring" transform="translate(220) scale(-1 1)"/>
+      <path fill="#FAF9F6" d="M96 43L83 58 93 64 80 62C86 80 98 96 107.8 109.5L110 100C105 80 99 60 96 43Z"/>
+      <path fill="#FAF9F6" d="M124 43L137 58 127 64 140 62C134 83 115 104 105 122C108 104 119 69 124 43Z"/>
+      <path d="M105 122C102 145 103 162 110 172"/>
+      <path d="M103 138Q102 163 97 174M117 130Q116 156 124 174" stroke-width=".75" opacity=".38"/>
+      <circle cx="111" cy="123" r="2.6" fill="#141413"/>
+      <path d="M115 123h4" stroke-width=".9"/>
+    </g>
+  </g>
+</svg>

@@ -1,67 +1,48 @@
-import { Box, Chip, Paper, Stack, Typography } from '@mui/material';
+import { useState } from 'react';
+import { FavoritesSkeleton } from '../Skeleton';
+import { DeleteDialog } from './ActionDialog';
+import { LoadError } from './LoadError';
+import { ClothImage } from './ClothImage';
+import { Hand, Heart, Sparkles, Trash2 } from 'lucide-react';
+import { categoryName } from '@/lib/categories';
 import type { FavoriteItem } from './types';
 
-type FavoritesTabProps = {
-  isLoadingList: boolean;
+export default function FavoritesTab({ isLoadingFavorites, favoritesError, onRetry, onDelete, favorites }: {
+  isLoadingFavorites: boolean;
+  favoritesError: string | null;
+  onRetry: () => void;
+  onDelete: (id: string) => Promise<void>;
   favorites: FavoriteItem[];
-};
-
-export default function FavoritesTab({ isLoadingList, favorites }: Readonly<FavoritesTabProps>) {
-  if (isLoadingList) {
-    return <Typography sx={{ textAlign: 'center', color: '#6b7280' }}>Favoriler yükleniyor...</Typography>;
-  }
-
-  if (favorites.length === 0) {
-    return <Typography sx={{ textAlign: 'center', color: '#6b7280' }}>Henüz favori kombinin yok.</Typography>;
-  }
-
+}) {
+  const [deleting, setDeleting] = useState<string | null>(null);
   return (
-    <Stack spacing={3} sx={{ pb: 10 }}>
-      <Typography variant="h6" sx={{ fontWeight: 700, color: '#1f2937', textAlign: 'center' }}>
-        Favori Kombinlerim ❤️
-      </Typography>
-
-      <Stack spacing={2.5}>
-        {favorites.map((favorite) => (
-          <Paper key={favorite._id} sx={{ p: 2.5, borderRadius: 3, border: '1px solid #fbcfe8', boxShadow: 'none' }}>
-            <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
-              <Chip
-                label={favorite.mood}
-                sx={{
-                  bgcolor: '#fdf2f8',
-                  color: '#db2777',
-                  fontWeight: 700,
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.06em',
-                }}
-              />
-              {favorite.explanation.includes('Benim seçimim') && (
-                <Typography sx={{ fontSize: 10, fontWeight: 700, color: '#9ca3af' }}>🖐️ Kendi Seçimim</Typography>
-              )}
-            </Stack>
-
-            <Stack direction="row" spacing={1.5} useFlexGap sx={{ flexWrap: 'wrap', mb: 2 }}>
-              {favorite.clothIds.length > 0 ? (
-                favorite.clothIds.map((cloth) => (
-                  <Box
-                    key={cloth._id}
-                    component="img"
-                    src={cloth.imageUrl || ''}
-                    alt="Kıyafet"
-                    sx={{ width: 96, height: 96, objectFit: 'cover', borderRadius: 2, border: '1px solid #e5e7eb' }}
-                  />
-                ))
-              ) : (
-                <Typography sx={{ fontSize: 12, color: '#ef4444' }}>Resimler yüklenemedi.</Typography>
-              )}
-            </Stack>
-
-            <Paper elevation={0} sx={{ p: 2, borderRadius: 1.5, bgcolor: '#f9fafb', border: '1px solid #f3f4f6' }}>
-              <Typography sx={{ fontSize: 14, fontStyle: 'italic', color: '#374151' }}>{`"${favorite.explanation}"`}</Typography>
-            </Paper>
-          </Paper>
-        ))}
-      </Stack>
-    </Stack>
+    <section className="flow">
+      {favoritesError ? <LoadError message={favoritesError} retry={onRetry} /> :
+        isLoadingFavorites ? <FavoritesSkeleton /> : favorites.length === 0 ? (
+        <p className="tip"><Heart size={20} />Henüz favori kombinin yok.</p>
+      ) : favorites.map(favorite => {
+        const manual = favorite.explanation?.includes('Benim seçimim');
+        return (
+          <article key={favorite._id} className="panel flow">
+            <div className="card-heading">
+              <h2>{manual ? <Hand /> : <Sparkles />}{favorite.mood}</h2>
+              <button className="icon-action" aria-label="Favorilerden kaldır" aria-haspopup="dialog"
+                onClick={() => setDeleting(favorite._id)}><Trash2 size={17} /></button>
+            </div>
+            <div className="pieces small">
+              {favorite.clothIds.map(item => (
+                <figure key={item._id}>
+                  <ClothImage src={item.imageUrl} alt={categoryName(item.category)} />
+                  <figcaption>{categoryName(item.category)}</figcaption>
+                </figure>
+              ))}
+            </div>
+            {!favorite.clothIds.length && <p>Bu parçalar artık dolabında yok.</p>}
+            <p className="muted">{manual ? 'Kendi seçimim' : favorite.explanation}</p>
+          </article>
+        );
+      })}
+      {deleting && <DeleteDialog kind="favorite" onClose={() => setDeleting(null)} onConfirm={() => onDelete(deleting)} />}
+    </section>
   );
 }

@@ -1,9 +1,13 @@
-export type Tab = 'add' | 'generate' | 'wardrobe' | 'favorites';
+import type { Category } from '@/lib/categories';
+
+export type Tab = 'add' | 'generate' | 'wardrobe' | 'today' | 'profile';
 export type GenerateMode = 'ai' | 'manual';
 
 export type ClothItem = {
   _id: string;
   imageUrl: string;
+  wearCount?: number;
+  lastWornAt?: string;
   category: string;
   colors?: string[];
   season?: string[];
@@ -13,7 +17,7 @@ export type ClothItem = {
 
 export type OutfitResult = {
   explanation: string;
-  outfit: ClothItem[];
+  outfit: Omit<ClothItem, 'imageUrl'>[];
 };
 
 export type WeatherDay = {
@@ -33,4 +37,11 @@ export type FavoriteItem = {
   mood: string;
   explanation: string;
   clothIds: ClothItem[];
+};
+
+export type ClothChanges = {
+  category: Category;
+  colors: string[];
+  season: string[];
+  tags: string[];
 };

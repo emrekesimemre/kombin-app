@@ -7,4 +7,6 @@ const FavoriteSchema = new Schema({
   clothIds: [{ type: Schema.Types.ObjectId, ref: 'Cloth' }],
 }, { timestamps: true });
 
+FavoriteSchema.index({ userEmail: 1, createdAt: -1 });
+
 export const Favorite = models.Favorite || model('Favorite', FavoriteSchema);

@@ -1,7 +1,7 @@
 {
-  "name": "Dijital Gardirobum",
-  "short_name": "Gardirobum",
-  "description": "Yapay zeka destekli kisisel stil asistani",
+  "name": "Dijital Gardırobum",
+  "short_name": "Gardırobum",
+  "description": "Yapay zeka destekli kişisel stil asistanı",
   "lang": "tr",
   "dir": "ltr",
   "id": "/",
@@ -9,8 +9,8 @@
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#fdf2f8",
-  "theme_color": "#fdf2f8",
+  "background_color": "#FAF9F6",
+  "theme_color": "#FAF9F6",
   "icons": [
     {
       "src": "/icon-192x192.png",

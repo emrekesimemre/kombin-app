@@ -1,0 +1,79 @@
+import { useEffect, useState } from 'react';
+import { toast } from 'react-toastify';
+import { dayKey, outfitKey } from '@/lib/calendar';
+import type { useWardrobe } from './useWardrobe';
+
+type Stats = { day: string; favorites: number; month: number; worn: string[] };
+
+export function useActivity(applyWear: ReturnType<typeof useWardrobe>['applyWear'], profile: boolean) {
+  const [now, setNow] = useState(() => new Date());
+  const day = dayKey(now);
+  const [stats, setStats] = useState<Stats>();
+  const [error, setError] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    const tick = () => setNow(new Date());
+    const clock = setInterval(tick, 60_000);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      clearInterval(clock);
+      document.removeEventListener('visibilitychange', tick);
+    };
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    async function load() {
+      try {
+        const response = await fetch('/api/user', {
+          cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
+        });
+        if (!response.ok) throw new Error();
+        const data = await response.json();
+        if (!controller.signal.aborted) {
+          setStats(data);
+          setError(false);
+        }
+      } catch {
+        if (!controller.signal.aborted) setError(true);
+      }
+    }
+    void load();
+    return () => controller.abort();
+  }, [day, revision, profile]);
+
+  function retry() {
+    setError(false);
+    setRevision(value => value + 1);
+  }
+
+  async function wear(clothIds: string[]) {
+    if (saving) return;
+    setSaving(true);
+    try {
+      const response = await fetch('/api/clothes/wear', {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clothIds }), signal: AbortSignal.timeout(20000),
+      });
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      applyWear(data.items);
+      const key = outfitKey(clothIds);
+      setStats(previous => previous && previous.day === data.day && !previous.worn.includes(key)
+        ? { ...previous, month: previous.month + 1, worn: [...previous.worn, key] }
+        : previous);
+      retry();
+      toast.success('Bugünkü kombinin kaydedildi.');
+    } catch {
+      toast.error('Giyim kaydı oluşturulamadı. Lütfen tekrar dene.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return { now, day, stats: stats?.day === day ? stats : undefined, error, retry, saving, wear };
+}
+
+export type Activity = ReturnType<typeof useActivity>;
