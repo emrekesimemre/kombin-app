@@ -29,6 +29,13 @@ export function useShoppingCheck(onAdded: (item: ClothItem) => void) {
     setError('');
   }
 
+  function remove() {
+    if (running.current) return;
+    setError('');
+    setFile(undefined);
+    setResult(undefined);
+  }
+
   async function submit() {
     if (!file || running.current) return;
     const controller = new AbortController();
@@ -64,5 +71,5 @@ export function useShoppingCheck(onAdded: (item: ClothItem) => void) {
     }
   }
 
-  return { active, setActive, file, select, setCrop, result, busy, error, submit };
+  return { active, setActive, file, select, setCrop, remove, result, busy, error, submit };
 }

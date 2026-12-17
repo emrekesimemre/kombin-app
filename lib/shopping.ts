@@ -1,5 +1,8 @@
 import { deliveryUrl } from './cloudinary';
 import { DailyLimitError } from './usage';
+import { MIN_SHOPPING_WARDROBE } from './wardrobeInsights';
+
+export { MIN_SHOPPING_WARDROBE };
 import { Type, type Schema } from '@google/genai';
 import { isCategory } from './categories';
 import { generateJson, stringList } from './gemini';

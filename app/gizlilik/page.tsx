@@ -30,7 +30,7 @@ export default function PrivacyPage() {
             Yüzlerin, belgelerin ve kişisel bilgilerin kadraja girmemesine dikkat et.</p>
           <p>Dolabına eklediğin kıyafetlerin fotoğraflarını Cloudinary’de saklarız.
             Veritabanında görsel kimliğini ve kıyafet özelliklerini tutarız.
-            Fotoğraflarını imzalı bağlantılarla gösteririz. Bu bağlantılar süre sınırı olmadan
+            Fotoğraflarını erişim kontrollü imzalı bağlantılarla gösteririz. Bu bağlantılar süre sınırı olmadan
             geçerli olabilir. Bağlantıyı alan kişiler de görseli açabildiği için bağlantıları gizli tut.
             Alışveriş kontrolünde fotoğraf Gemini’ye analiz için gönderilir.
             Yalnızca “Aldım, Dolabıma Ekle” dersen Cloudinary’ye kaydedilir.

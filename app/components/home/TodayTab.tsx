@@ -1,13 +1,15 @@
 import { CollageButton } from '../CollageExportModal';
 import { useEffect, useState } from 'react';
-import { Plus, RefreshCw } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import type { Activity } from '@/app/hooks/useActivity';
 import type { useWardrobe } from '@/app/hooks/useWardrobe';
 import type { useWeather } from '@/app/hooks/useWeather';
 import { categoryName } from '@/lib/categories';
+import { countActiveWardrobePieces, MIN_SHOPPING_WARDROBE } from '@/lib/wardrobeInsights';
 import { OutfitSkeleton, Skeleton } from '../Skeleton';
 import { ClothImage } from './ClothImage';
 import { LoadError } from './LoadError';
+import { OnboardingCard } from './OnboardingCard';
 import { WeatherCard } from './WeatherCard';
 import { WearButton } from './WearButton';
 import type { ClothItem } from './types';
@@ -17,6 +19,7 @@ type TodayProps = {
   activity: Activity;
   wardrobe: ReturnType<typeof useWardrobe>;
   weather: ReturnType<typeof useWeather>;
+  refreshTick?: number;
   onAdd: () => void;
 };
 
@@ -37,7 +40,7 @@ function DailyLook({ activity, clothes, weather }: Pick<TodayProps, 'activity' |
     async function load(refresh: boolean) {
       try {
         const response = await fetch('/api/daily', {
-          method: 'POST', signal, headers: { 'Content-Type': 'application/json' },
+          method: 'POST', cache: 'no-store', signal, headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ weather: forecast, refresh, lookupOnly: weather.isLoading && !refresh }),
         });
         if (controller.signal.aborted || response.status === 204) return;
@@ -101,13 +104,14 @@ function DailyLook({ activity, clothes, weather }: Pick<TodayProps, 'activity' |
   );
 }
 
-export default function TodayTab({ name, activity, wardrobe, weather, onAdd }: TodayProps) {
+export default function TodayTab({ name, activity, wardrobe, weather, refreshTick = 0, onAdd }: TodayProps) {
   const { clothes, isLoadingWardrobe, wardrobeError, refreshWardrobe } = wardrobe;
   const { now, stats, day } = activity;
   const timeZone = 'Europe/Istanbul';
   const hour = Number(now.toLocaleTimeString('tr-TR', { timeZone, hour: '2-digit' }));
   const greeting = hour < 12 ? 'Günaydın' : hour < 18 ? 'İyi günler' : 'İyi akşamlar';
   const first = name?.trim().split(/\s+/)[0];
+  const activeCount = countActiveWardrobePieces(clothes);
 
   return (
     <section className="flow">
@@ -116,14 +120,14 @@ export default function TodayTab({ name, activity, wardrobe, weather, onAdd }: T
         <h1>{greeting}{first && <>, <em>{first}</em></>}</h1>
       </div>
       <WeatherCard {...weather} />
-      {isLoadingWardrobe ? <OutfitSkeleton /> : wardrobeError ?
-        <LoadError message={wardrobeError} retry={refreshWardrobe} /> : clothes.length ?
-        <DailyLook key={day} clothes={clothes} activity={activity} weather={weather} /> :
-        <div className="panel flow">
-          <h2>Günün Kombini</h2>
-          <p>İlk önerin için dolabına bir parça ekle.</p>
-          <button className="primary" onClick={onAdd}><Plus />Kıyafet ekle</button>
-        </div>}
+      {isLoadingWardrobe ? <OutfitSkeleton /> : wardrobeError ? (
+        <LoadError message={wardrobeError} retry={refreshWardrobe} />
+      ) : (
+        <>
+          {activeCount < MIN_SHOPPING_WARDROBE && <OnboardingCard clothes={clothes} onAdd={onAdd} />}
+          {clothes.length > 0 && <DailyLook key={`${day}-${refreshTick}`} clothes={clothes} activity={activity} weather={weather} />}
+        </>
+      )}
       {activity.error ? <LoadError message="Giyim özeti alınamadı." retry={activity.retry} /> :
         !stats || isLoadingWardrobe ? <Skeleton className="skeleton-copy" /> : !wardrobeError &&
         <p className="muted daily-summary">Dolabında {clothes.length} parça var · Bu ay {stats.month} kombin giydin</p>}

@@ -3,6 +3,8 @@ import { createHash, createHmac, randomUUID } from 'node:crypto';
 const widths = [400, 1080] as const;
 const assetPattern = /^wardrobe\/[a-zA-Z0-9_-]+$/;
 export const storedPhoto = { publicId: { $regex: assetPattern } };
+export const isStoredPhotoId = (publicId: unknown): publicId is string =>
+  typeof publicId === 'string' && assetPattern.test(publicId);
 
 function credentials() {
   const cloud = process.env.CLOUDINARY_CLOUD_NAME?.trim();

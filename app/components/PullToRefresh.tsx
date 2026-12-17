@@ -6,9 +6,15 @@ import { toast } from 'react-toastify';
 
 const threshold = 75;
 
+function atTop() {
+  const scrollTop = Math.max(window.scrollY, document.scrollingElement?.scrollTop ?? 0);
+  return scrollTop <= 0;
+}
+
 function eligible() {
-  return window.scrollY <= 0 && !document.querySelector('dialog[open], [aria-modal="true"]') &&
-    (window.visualViewport?.scale ?? 1) === 1;
+  return atTop() &&
+    !document.querySelector('dialog[open], [aria-modal="true"]') &&
+    Math.abs((window.visualViewport?.scale ?? 1) - 1) < 0.05;
 }
 
 export default function PullToRefresh({ children, enabled, onRefresh }: {
@@ -29,8 +35,6 @@ export default function PullToRefresh({ children, enabled, onRefresh }: {
   function begin(event: TouchEvent<HTMLDivElement>) {
     cancel();
     if (!enabled || busy.current || event.touches.length !== 1 || !eligible()) return;
-    const ios = navigator as Navigator & { standalone?: boolean };
-    if (!ios.standalone && !window.matchMedia('(display-mode: standalone)').matches) return;
     if ((event.target as Element).closest('input, textarea, select, [contenteditable], .picker')) return;
     const touch = event.touches[0];
     start.current = { x: touch.clientX, y: touch.clientY, id: touch.identifier };
@@ -45,7 +49,7 @@ export default function PullToRefresh({ children, enabled, onRefresh }: {
       if (!enabled || event.touches.length !== 1 || touch.identifier !== origin.id || !eligible()) return cancel();
       const dy = touch.clientY - origin.y;
       const dx = Math.abs(touch.clientX - origin.x);
-      if (Math.max(dx, Math.abs(dy)) < 6) return setDistance(0);
+      if (Math.max(dx, Math.abs(dy)) < 4) return setDistance(0);
       if (dy <= dx * 1.4) return cancel();
       if (event.cancelable) event.preventDefault();
       setDistance(Math.min(dy, threshold));

@@ -6,6 +6,7 @@ import { ClothImage } from './ClothImage';
 import { Trash2 } from 'lucide-react';
 import { Categories } from './Categories';
 import { LoadError } from './LoadError';
+import { OnboardingCard } from './OnboardingCard';
 import { categoryName, normalizeCategory, type CategoryFilter } from '@/lib/categories';
 import type { ClothChanges, ClothItem } from './types';
 
@@ -21,6 +22,7 @@ type WardrobeTabProps = {
   onDelete: (id: string) => Promise<void>;
   onAnchor: (id: string) => void;
   onUpdate: (id: string, changes: ClothChanges) => Promise<void>;
+  onAdd: () => void;
 };
 
 export default function WardrobeTab({
@@ -30,7 +32,7 @@ export default function WardrobeTab({
   selectedCategory,
   onSearchChange,
   onCategoryChange,
-  onDelete, onUpdate, onAnchor,
+  onDelete, onUpdate, onAnchor, onAdd,
 }: Readonly<WardrobeTabProps>) {
   const [detail, setDetail] = useState<ClothItem | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
@@ -52,8 +54,10 @@ export default function WardrobeTab({
         onChange={event => onSearchChange(event.target.value)} placeholder="Renk, etiket veya kategori ara" />
       <Categories value={selectedCategory} onChange={onCategoryChange} />
       {wardrobeError ? <LoadError message={wardrobeError} retry={onRetry} /> :
-        isLoadingWardrobe ? <WardrobeSkeleton /> : filtered.length === 0 ? (
-        <p className="muted">{clothes.length ? 'Eşleşen parça yok.' : 'Dolabın henüz boş.'}</p>
+        isLoadingWardrobe ? <WardrobeSkeleton /> : clothes.length === 0 ? (
+        <OnboardingCard clothes={clothes} onAdd={onAdd} />
+      ) : filtered.length === 0 ? (
+        <p className="muted">Eşleşen parça yok.</p>
       ) : (
         <div className="pieces">
           {filtered.map(item => (

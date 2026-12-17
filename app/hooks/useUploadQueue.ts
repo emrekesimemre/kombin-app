@@ -66,6 +66,15 @@ export function useUploadQueue(onAdded: (item: ClothItem) => void) {
     setFiles(current => current.map((photo, i) => i === index ? { ...photo, crop } : photo));
   }
 
+  function remove(index: number) {
+    if (running.current) return;
+    setFiles(current => {
+      const next = current.filter((_, i) => i !== index);
+      if (next.length === 0) setResults([]);
+      return next;
+    });
+  }
+
   async function upload() {
     if (!files.length || running.current) return;
     const controller = new AbortController();
@@ -99,5 +108,5 @@ export function useUploadQueue(onAdded: (item: ClothItem) => void) {
     }
   }
 
-  return { files, select, setCrop, results, isUploading, upload };
+  return { files, select, setCrop, remove, results, isUploading, upload };
 }

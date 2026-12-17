@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { connectDB } from '@/lib/mongodb';
-import { presentPhoto, storedPhoto } from '@/lib/cloudinary';
+import { isStoredPhotoId, presentPhoto, storedPhoto } from '@/lib/cloudinary';
 import { Favorite } from '@/models/Favorite';
 import { Cloth } from '@/models/Cloth';
 import { isObjectIdOrHexString } from 'mongoose';
@@ -51,9 +51,14 @@ export async function GET() {
         select: '_id category colors season moods tags publicId',
       })
       .sort({ createdAt: -1 })
-      .lean<Array<{ clothIds: { publicId: string }[] }>>();
+      .lean<Array<{ clothIds?: Array<{ publicId?: unknown } | null> }>>();
 
-    const data = favs.map(favorite => ({ ...favorite, clothIds: favorite.clothIds.map(presentPhoto) }));
+    const data = favs.map(favorite => ({
+      ...favorite,
+      clothIds: (favorite.clothIds ?? [])
+        .filter((item): item is { publicId: string } => Boolean(item && isStoredPhotoId(item.publicId)))
+        .map(presentPhoto),
+    }));
     return NextResponse.json({ success: true, data });
   } catch (error) {
     console.error('Favorites GET error:', error);

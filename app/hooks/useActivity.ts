@@ -25,6 +25,7 @@ export function useActivity(applyWear: ReturnType<typeof useWardrobe>['applyWear
   }, []);
 
   const reload = useReload(useCallback(async (signal: AbortSignal) => {
+    setNow(new Date());
     try {
       const response = await fetch('/api/user', {
         cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),

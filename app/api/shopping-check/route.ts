@@ -4,7 +4,7 @@ import { authOptions } from '@/lib/auth';
 import { connectDB } from '@/lib/mongodb';
 import { loadWardrobe } from '@/lib/outfit';
 import { analyzePhoto, parsePhoto } from '@/lib/photo';
-import { shoppingAdvice } from '@/lib/shopping';
+import { MIN_SHOPPING_WARDROBE, shoppingAdvice } from '@/lib/shopping';
 import { DailyLimitError, reserveUsage } from '@/lib/usage';
 
 export async function POST(request: Request) {
@@ -14,8 +14,8 @@ export async function POST(request: Request) {
     await connectDB();
     const photoIds = new Map<string, string>();
     const wardrobe = await loadWardrobe(email, photoIds);
-    if (wardrobe.length < 3) {
-      return Response.json({ error: 'Uyumu kontrol etmek için önce dolabına en az 3 parça ekle.' }, { status: 400 });
+    if (wardrobe.length < MIN_SHOPPING_WARDROBE) {
+      return Response.json({ error: `Uyumu kontrol etmek için önce dolabına en az ${MIN_SHOPPING_WARDROBE} parça ekle.` }, { status: 400 });
     }
     const body = await request.json().catch(() => null);
     const image = parsePhoto(body?.imageBase64);
