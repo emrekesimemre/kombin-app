@@ -4,6 +4,7 @@ import { dayKey } from './calendar';
 const limits = {
   photo: { max: 30, label: 'fotoğraf analizi' },
   outfit: { max: 20, label: 'kombin oluşturma' },
+  shoppingCheck: { max: 5, label: 'alışveriş kontrolü' },
   refresh: { max: 5, label: 'günün kombinini yenileme' },
 } as const;
 type Usage = keyof typeof limits;

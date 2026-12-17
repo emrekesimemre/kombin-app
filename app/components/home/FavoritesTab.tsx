@@ -1,3 +1,4 @@
+import { CollageButton } from '../CollageExportModal';
 import { useState } from 'react';
 import { FavoritesSkeleton } from '../Skeleton';
 import { DeleteDialog } from './ActionDialog';
@@ -38,6 +39,7 @@ export default function FavoritesTab({ isLoadingFavorites, favoritesError, onRet
               ))}
             </div>
             {!favorite.clothIds.length && <p>Bu parçalar artık dolabında yok.</p>}
+            <CollageButton pieces={favorite.clothIds} title={favorite.mood} />
             <p className="muted">{manual ? 'Kendi seçimim' : favorite.explanation}</p>
           </article>
         );

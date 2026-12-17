@@ -1,3 +1,4 @@
+import { useShoppingCheck } from './useShoppingCheck';
 import { useState } from 'react';
 import { useUploadQueue } from './useUploadQueue';
 import { toast } from 'react-toastify';
@@ -7,12 +8,14 @@ import { useList } from './useList';
 
 export function useWardrobe(active: boolean, refreshFavorites: () => void) {
   const {
-    initial, initialCount, updateItems, items: clothes, loading: isLoadingWardrobe, error: wardrobeError, refresh: refreshWardrobe,
+    reload, initial, initialCount, updateItems, items: clothes, loading: isLoadingWardrobe, error: wardrobeError, refresh: refreshWardrobe,
   } = useList<ClothItem>(active, '/api/clothes', 'Dolabın yüklenemedi.');
-  const queue = useUploadQueue(item => {
+  function onAdded(item: ClothItem) {
     updateItems(items => [item, ...items.filter(piece => piece._id !== item._id)]);
     if (wardrobeError) refreshWardrobe();
-  });
+  }
+  const queue = useUploadQueue(onAdded);
+  const shopping = useShoppingCheck(onAdded);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<CategoryFilter>('all');
 
@@ -47,8 +50,8 @@ export function useWardrobe(active: boolean, refreshFavorites: () => void) {
   }
 
   return {
-    initial, initialCount, applyWear, clothes, isLoadingWardrobe, wardrobeError, refreshWardrobe,
-    queue, deleteCloth, updateCloth,
+    reload, initial, initialCount, applyWear, clothes, isLoadingWardrobe, wardrobeError, refreshWardrobe,
+    queue, shopping, deleteCloth, updateCloth,
     searchQuery, setSearchQuery, selectedCategory, setSelectedCategory,
   };
 }

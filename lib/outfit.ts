@@ -19,7 +19,7 @@ export type WeatherInput = {
   condition?: string;
 };
 
-type WardrobeItem = {
+export type WardrobeItem = {
   _id: string;
   category: string;
   description?: string;
@@ -34,14 +34,14 @@ const safeStringArray = (value: unknown): string[] => {
   return value.filter((item): item is string => typeof item === 'string');
 };
 
-function isOnePiece(item: WardrobeItem) {
+export function isOnePiece(item: WardrobeItem) {
   return [...item.tags, item.description ?? ''].some(text =>
     /elbise|tulum/.test(text.toLowerCase().replaceAll('i̇', 'i')));
 }
 
 const extras = ['shoes', 'outerwear', 'accessory'];
 
-function compatible(items: WardrobeItem[]) {
+export function compatible(items: WardrobeItem[]) {
   const single = items.find(isOnePiece);
   return !single || items.every(item => item === single ||
     (!isOnePiece(item) && extras.includes(item.category)));
@@ -58,20 +58,13 @@ function pickFallbackOutfit(items: WardrobeItem[], anchor?: WardrobeItem) {
   return picked.length ? picked : items.slice(0, 1);
 }
 
-export async function generateOutfit(
-  userEmail: string, mood: string, weather?: WeatherInput,
-  { previous = [], anchorClothId, usage = 'outfit' }: {
-    previous?: string[];
-    anchorClothId?: string;
-    usage?: 'outfit' | 'refresh' | 'automatic';
-  } = {},
-) {
+export async function loadWardrobe(userEmail: string): Promise<WardrobeItem[]> {
   const clothesRaw = await Cloth.find({ userEmail })
     .select('_id category colors season moods tags description')
-    .sort({ createdAt: -1 })
+    .sort({ createdAt: -1, _id: 1 })
     .lean<Array<Partial<Omit<WardrobeItem, '_id'>> & { _id: Types.ObjectId }>>();
 
-  const clothes: WardrobeItem[] = clothesRaw.map((item) => ({
+  return clothesRaw.map((item) => ({
     _id: item._id.toString(),
     category: normalizeCategory(item.category) ?? item.category ?? 'top',
     description: typeof item.description === 'string' ? item.description : undefined,
@@ -80,7 +73,17 @@ export async function generateOutfit(
     moods: safeStringArray(item.moods),
     tags: safeStringArray(item.tags),
   }));
+}
 
+export async function generateOutfit(
+  userEmail: string, mood: string, weather?: WeatherInput,
+  { previous = [], anchorClothId, usage = 'outfit' }: {
+    previous?: string[];
+    anchorClothId?: string;
+    usage?: 'outfit' | 'refresh' | 'automatic';
+  } = {},
+) {
+  const clothes = await loadWardrobe(userEmail);
   // Resolve the anchor only from this account's projected wardrobe.
   const anchor = clothes.find(item => item._id === anchorClothId);
   if (!clothes.length || (anchorClothId && !anchor)) return null;

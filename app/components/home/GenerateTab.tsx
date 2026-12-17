@@ -61,7 +61,7 @@ export default function GenerateTab({ wardrobe, outfit, weather, activity, isSav
           </button>
           {isGenerating && <OutfitSkeleton />}
           {ready && outfitResult && (
-            <OutfitCard outfitResult={outfitResult} clothes={clothes} activity={activity} isSaving={isSaving} onSaveFavorite={saveResult} />
+            <OutfitCard mood={mood} outfitResult={outfitResult} clothes={clothes} activity={activity} isSaving={isSaving} onSaveFavorite={saveResult} />
           )}
         </>
       ) : ready && <ManualGrid clothes={clothes} outfit={outfit} activity={activity} isSaving={isSaving} />}

@@ -10,6 +10,7 @@ const UserSchema = new Schema({
     photo: counter,
     outfit: counter,
     refresh: counter,
+    shoppingCheck: counter,
   },
   daily: {
     day: String,

@@ -291,3 +291,57 @@ h1 em { color: var(--bronze); }
 .privacy section { gap: 14px; line-height: 1.7; }
 .privacy section + section { margin-top: 12px; }
 .privacy section .privacy-link { justify-content: flex-start; }
+
+.pull-status {
+  position: fixed; z-index: 30; top: calc(10px + env(safe-area-inset-top)); left: 50%;
+  transform: translateX(-50%); pointer-events: none; display: flex; align-items: center;
+  gap: 9px; padding: 10px 16px; border: var(--edge); border-radius: 32px;
+  color: var(--ink); background: var(--stone); box-shadow: 0 4px 18px #14141310;
+  font-size: 13px; white-space: nowrap;
+}
+.pull-status svg { width: 18px; height: 18px; color: var(--bronze); }
+@media (prefers-reduced-motion: reduce) {
+  .pull-status .spin { animation: none; }
+}
+
+.action-dialog.collage { width: min(500px, calc(100% - 16px)); max-height: 94dvh; overflow-y: auto; }
+.collage > .flow { padding: 10px 12px 12px; gap: 6px; }
+.collage .modes { padding: 2px; border-radius: 10px; }
+.collage .modes button { min-height: 30px; font-size: 12px; padding: 2px 4px; border-radius: 8px; }
+.collage-fit { justify-self: center; width: min(190px, 100%); }
+.collage-preview {
+  justify-self: center; position: relative; max-width: 100%; cursor: zoom-in;
+  border-radius: 8px; box-shadow: 0 4px 18px #14141318;
+}
+.collage-preview canvas {
+  display: block; width: auto; height: auto; max-width: 100%; border-radius: inherit;
+  max-height: max(160px, 94dvh - 276px); object-fit: contain; image-rendering: auto;
+}
+.collage-preview svg {
+  position: absolute; top: 6px; right: 6px; padding: 6px; border-radius: 50%;
+  background: #141413b3; color: white;
+}
+.collage [role=status] { text-align: center; font-size: 12px; }
+.collage-full {
+  position: fixed; inset: 0; width: 100%; max-width: none; height: 100dvh; max-height: none;
+  margin: 0; padding: 0; border: 0; background: var(--ink); overflow: auto; overscroll-behavior: contain;
+}
+.collage-full .icon-action {
+  position: fixed; z-index: 1; top: max(10px, env(safe-area-inset-top));
+  right: max(10px, env(safe-area-inset-right)); color: var(--ink); box-shadow: 0 1px 8px #14141355;
+}
+.collage-zoom { display: grid; place-items: center; width: 100%; min-height: 100%; cursor: zoom-in; }
+.collage-zoom img { width: auto; max-width: 100%; max-height: 100dvh; object-fit: contain; }
+.collage-zoom[aria-pressed=true] { width: max-content; min-width: 100%; cursor: zoom-out; }
+.collage-zoom[aria-pressed=true] img { max-width: none; max-height: none; }
+
+.shopping-score { display: grid; grid-template-columns: 36% 1fr; align-items: center; gap: 16px; }
+.shopping-score img, .shopping-look img { aspect-ratio: 4/5; object-fit: cover; border-radius: 12px; }
+.shopping-look { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 10px; }
+.shopping-look:has(> :nth-child(3)) img { aspect-ratio: 3/4; }
+.shopping-look + figcaption { margin-top: 10px; padding-left: 12px; border-left: 1px solid var(--bronze); }
+.shopping-score span { background: #F0ECE5; border-radius: 20px; padding: 6px 12px; font-size: 12px; font-weight: 600; }
+.shopping-score h2 { margin: 14px 0 6px; font-size: clamp(32px, 9vw, 42px); }
+.similar-strip { margin-top: 14px; display: flex; overflow-x: auto; gap: 10px; }
+.similar-card { flex: 0 0 26%; isolation: isolate; background: var(--studio); border-radius: 12px; overflow: hidden; }
+.similar-card img { aspect-ratio: 3/4; background: transparent; mix-blend-mode: multiply; }

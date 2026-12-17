@@ -1,3 +1,4 @@
+import { CollageButton } from '../CollageExportModal';
 import { useEffect, useState } from 'react';
 import { Plus, RefreshCw } from 'lucide-react';
 import type { Activity } from '@/app/hooks/useActivity';
@@ -92,6 +93,7 @@ function DailyLook({ activity, clothes, weather }: Pick<TodayProps, 'activity' |
             {pieces.map(item => <ClothImage key={item._id} src={item.imageUrl} alt={categoryName(item.category)} />)}
           </div>
           <p>{look.explanation}</p>
+          <CollageButton pieces={pieces} title="Günün Kombini" />
           <WearButton ids={look.ids} activity={activity} />
         </>
       )}

@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useReload } from './useReload';
+import { useCallback, useEffect, useState } from 'react';
 import type { WeatherData, WeatherDay } from '../components/home/types';
 
 type Forecast = { isLoading: boolean; data: WeatherData | null; note: string };
@@ -22,41 +23,41 @@ function locate() {
   });
 }
 
-export function useWeather(day: string): Forecast {
+export function useWeather(day: string) {
   const [forecast, setForecast] = useState<Forecast & { day: string }>();
 
-  useEffect(() => {
-    const controller = new AbortController();
-    async function load() {
-      const coords = await locate().catch(() => null);
-      if (controller.signal.aborted) return;
-      // Without coordinates the API uses its Istanbul default.
-      const query = coords ? `?lat=${coords.latitude}&lon=${coords.longitude}` : '';
-      try {
-        const response = await fetch('/api/weather' + query, {
-          cache: 'no-store',
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
-        });
-        const data: Partial<WeatherData> = await response.json();
-        if (!response.ok || !validDay(data?.today) || !validDay(data?.tomorrow)) throw new Error();
-        if (controller.signal.aborted) return;
-        setForecast({
-          day, isLoading: false,
-          data: {
-            location: typeof data.location === 'string' && data.location.trim() ? data.location : 'Konum bilinmiyor',
-            today: data.today, tomorrow: data.tomorrow,
-          },
-          note: coords ? '' : 'Konum alınamadı. İstanbul tahmini gösteriliyor.',
-        });
-      } catch {
-        if (!controller.signal.aborted) {
-          setForecast({ day, isLoading: false, data: null, note: 'Hava durumu alınamadı. Kombinini hava bilgisi olmadan oluşturabilirsin.' });
-        }
+  const reload = useReload(useCallback(async (signal: AbortSignal) => {
+    const coords = await locate().catch(() => null);
+    if (signal.aborted) return;
+    // Without coordinates the API uses its Istanbul default.
+    const query = coords ? `?lat=${coords.latitude}&lon=${coords.longitude}` : '';
+    try {
+      const response = await fetch('/api/weather' + query, {
+        cache: 'no-store',
+        signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+      });
+      const data: Partial<WeatherData> = await response.json();
+      if (!response.ok || !validDay(data?.today) || !validDay(data?.tomorrow)) throw new Error();
+      if (signal.aborted) return;
+      setForecast({
+        day, isLoading: false,
+        data: {
+          location: typeof data.location === 'string' && data.location.trim() ? data.location : 'Konum bilinmiyor',
+          today: data.today, tomorrow: data.tomorrow,
+        },
+        note: coords ? '' : 'Konum alınamadı. İstanbul tahmini gösteriliyor.',
+      });
+    } catch {
+      if (!signal.aborted) {
+        setForecast({ day, isLoading: false, data: null, note: 'Hava durumu alınamadı. Kombinini hava bilgisi olmadan oluşturabilirsin.' });
       }
     }
-    void load();
-    return () => controller.abort();
-  }, [day]);
+  }, [day]));
 
-  return forecast?.day === day ? forecast : { isLoading: true, data: null, note: '' };
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  const current = forecast?.day === day ? forecast : { isLoading: true, data: null, note: '' };
+  return { ...current, reload };
 }

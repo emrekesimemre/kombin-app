@@ -1,0 +1,30 @@
+import { getServerSession } from 'next-auth';
+import { authOptions } from '@/lib/auth';
+import { connectDB } from '@/lib/mongodb';
+import { loadWardrobe } from '@/lib/outfit';
+import { analyzePhoto, parsePhoto } from '@/lib/photo';
+import { shoppingAdvice } from '@/lib/shopping';
+import { DailyLimitError, reserveUsage } from '@/lib/usage';
+
+export async function POST(request: Request) {
+  const email = (await getServerSession(authOptions))?.user?.email;
+  if (!email) return Response.json({ error: 'Giriş yapmalısın.' }, { status: 401 });
+  try {
+    await connectDB();
+    const wardrobe = await loadWardrobe(email);
+    if (wardrobe.length < 3) {
+      return Response.json({ error: 'Uyumu kontrol etmek için önce dolabına en az 3 parça ekle.' }, { status: 400 });
+    }
+    const body = await request.json().catch(() => null);
+    const image = parsePhoto(body?.imageBase64);
+    if (!image) return Response.json({ error: 'Geçerli bir ürün fotoğrafı seç.' }, { status: 400 });
+    const key = process.env.GEMINI_API_KEY?.trim();
+    if (!key) return Response.json({ error: 'Fotoğraf analizi şu anda kullanılamıyor.' }, { status: 503 });
+    await reserveUsage(email, 'shoppingCheck');
+    const analysis = await analyzePhoto(key, image);
+    return Response.json({ success: true, data: await shoppingAdvice(key, analysis, wardrobe) });
+  } catch (error) {
+    if (error instanceof DailyLimitError) return error.response();
+    return Response.json({ error: 'Ürün değerlendirilemedi. Lütfen daha sonra tekrar dene.' }, { status: 502 });
+  }
+}

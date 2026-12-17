@@ -7,22 +7,9 @@ import { isObjectIdOrHexString } from "mongoose";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 
-import { Type, type Schema } from '@google/genai';
-import { geminiErrorInfo, generateJson, stringList } from '@/lib/gemini';
-import { categories, isCategory } from '@/lib/categories';
-
-const listFields = ['colors', 'season', 'moods', 'tags'] as const;
-const analysisSchema: Schema = {
-  type: Type.OBJECT,
-  required: ['category', ...listFields],
-  properties: {
-    category: { type: Type.STRING, enum: categories.map(({ id }) => id) },
-    colors: stringList,
-    season: stringList,
-    moods: stringList,
-    tags: stringList,
-  },
-};
+import { geminiErrorInfo } from '@/lib/gemini';
+import { isCategory } from '@/lib/categories';
+import { analyzePhoto, parsePhoto } from '@/lib/photo';
 
 export async function GET() {
   try {
@@ -55,10 +42,8 @@ export async function POST(req: Request) {
 
     const body = await req.json().catch(() => null);
     const imageBase64 = body?.imageBase64;
-    const image = typeof imageBase64 === 'string'
-      ? /^data:(image\/(?:jpeg|png|webp|heic|heif));base64,([a-zA-Z0-9+/]+={0,2})$/i.exec(imageBase64)
-      : null;
-    if (!image || image[2].length % 4 !== 0) {
+    const image = parsePhoto(imageBase64, Infinity);
+    if (!image) {
       return NextResponse.json({ error: 'Geçerli bir kıyafet fotoğrafı seçmelisin.' }, { status: 400 });
     }
 
@@ -71,20 +56,7 @@ export async function POST(req: Request) {
     await reserveUsage(session.user.email, 'photo');
     let analysis;
     try {
-      analysis = await generateJson(apiKey, [
-        { text: 'Kıyafeti analiz et. Kategoriyi şemadan seç. Renkleri, mevsimleri, uygun ruh hallerini ve kısa stil etiketlerini Türkçe yaz. Elbise veya tulumu top olarak sınıflandır ve tags dizisine mutlaka elbise veya tulum etiketini ekle.' },
-        { inlineData: { mimeType: image[1].toLowerCase(), data: image[2] } },
-      ], analysisSchema);
-
-      if (!isCategory(analysis.category)) {
-        throw new Error('Geçersiz kategori');
-      }
-      for (const field of listFields) {
-        const values = analysis[field];
-        if (!Array.isArray(values) || !values.every((value) => typeof value === 'string')) {
-          throw new Error(`Geçersiz analiz alanı: ${field}`);
-        }
-      }
+      analysis = await analyzePhoto(apiKey, image);
     } catch (error) {
       const info = geminiErrorInfo(error, apiKey, image[2]);
       console.error('[clothes:POST] Gemini error:', JSON.stringify(info, null, 2));

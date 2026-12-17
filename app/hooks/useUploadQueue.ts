@@ -6,11 +6,15 @@ import type { ClothItem } from '../components/home/types';
 export const maxPhotos = 8;
 type Result = { item: ClothItem } | { error: string; limit?: boolean };
 
-async function uploadPhoto(file: File, signal: AbortSignal): Promise<Result> {
+export async function compressPhoto(file: File, signal: AbortSignal) {
   const compressed = await imageCompression(file, {
     maxSizeMB: 0.8, maxWidthOrHeight: 1024, useWebWorker: true, signal,
   });
-  const imageBase64 = await imageCompression.getDataUrlFromFile(compressed);
+  return imageCompression.getDataUrlFromFile(compressed);
+}
+
+async function uploadPhoto(file: File, signal: AbortSignal): Promise<Result> {
+  const imageBase64 = await compressPhoto(file, signal);
   const send = () => fetch('/api/clothes', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ imageBase64 }),

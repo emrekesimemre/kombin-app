@@ -61,7 +61,7 @@ function Workspace({ userName, email }: { userName?: string | null; email?: stri
           activity={activity} onAdd={() => setTab('add')} />}
         {tab === 'profile' && <ProfileTab name={userName} email={email} wardrobe={wardrobe} activity={activity} />}
         {tab === 'add' && (
-          <AddTab queue={wardrobe.queue} />
+          <AddTab queue={wardrobe.queue} shopping={wardrobe.shopping} clothes={wardrobe.clothes} />
         )}
         {tab === 'generate' && (
           <GenerateTab activity={activity} wardrobe={wardrobe} outfit={outfit} weather={weather}

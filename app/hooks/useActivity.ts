@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useReload } from './useReload';
+import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'react-toastify';
 import { dayKey, outfitKey } from '@/lib/calendar';
 import type { useWardrobe } from './useWardrobe';
@@ -23,26 +24,25 @@ export function useActivity(applyWear: ReturnType<typeof useWardrobe>['applyWear
     };
   }, []);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    async function load() {
-      try {
-        const response = await fetch('/api/user', {
-          cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
-        });
-        if (!response.ok) throw new Error();
-        const data = await response.json();
-        if (!controller.signal.aborted) {
-          setStats(data);
-          setError(false);
-        }
-      } catch {
-        if (!controller.signal.aborted) setError(true);
+  const reload = useReload(useCallback(async (signal: AbortSignal) => {
+    try {
+      const response = await fetch('/api/user', {
+        cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+      });
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      if (!signal.aborted) {
+        setStats(data);
+        setError(false);
       }
+    } catch {
+      if (!signal.aborted) setError(true);
     }
-    void load();
-    return () => controller.abort();
-  }, [day, revision, profile]);
+  }, []));
+
+  useEffect(() => {
+    void reload();
+  }, [day, revision, profile, reload]);
 
   function retry() {
     setError(false);
@@ -73,7 +73,7 @@ export function useActivity(applyWear: ReturnType<typeof useWardrobe>['applyWear
     }
   }
 
-  return { now, day, stats: stats?.day === day ? stats : undefined, error, retry, saving, wear };
+  return { reload, now, day, stats: stats?.day === day ? stats : undefined, error, retry, saving, wear };
 }
 
 export type Activity = ReturnType<typeof useActivity>;

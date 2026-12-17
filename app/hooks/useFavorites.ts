@@ -7,7 +7,7 @@ type NewFavorite = { mood: string; explanation: string; clothIds: string[] };
 
 export function useFavorites(active: boolean) {
   const {
-    updateItems, items: favorites, loading: isLoadingFavorites, error: favoritesError, refresh: refreshFavorites,
+    reload, updateItems, items: favorites, loading: isLoadingFavorites, error: favoritesError, refresh: refreshFavorites,
   } = useList<FavoriteItem>(active, '/api/favorites', 'Favorilerin yüklenemedi.');
   const [isSaving, setIsSaving] = useState(false);
 
@@ -41,5 +41,5 @@ export function useFavorites(active: boolean) {
     toast.success('Kombin favorilerden kaldırıldı.');
   }
 
-  return { deleteFavorite, favorites, isLoadingFavorites, favoritesError, refreshFavorites, saveFavorite, isSaving };
+  return { reload, deleteFavorite, favorites, isLoadingFavorites, favoritesError, refreshFavorites, saveFavorite, isSaving };
 }
