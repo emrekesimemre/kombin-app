@@ -47,6 +47,16 @@ export async function reserveUsage(email: string, kind: Usage) {
       `Günlük ${max} ${label} hakkını kullandın. Türkiye saatiyle 00.00’dan sonra tekrar deneyebilirsin.`,
     );
   }
+  return day;
+}
+
+export async function releaseUsage(email: string, kind: Usage, day = dayKey()) {
+  const path = 'usage.' + kind;
+  await User.updateOne(
+    { email, [path + '.day']: day, [path + '.count']: { $gt: 0 } },
+    { $inc: { [path + '.count']: -1 } },
+    { timestamps: false },
+  ).catch(() => undefined);
 }
 
 const pacific = new Intl.DateTimeFormat('sv-SE', {

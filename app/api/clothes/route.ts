@@ -1,7 +1,7 @@
 import mongoose from 'mongoose';
 import { destroyPhoto, presentPhoto, storageReady, storedPhoto } from '@/lib/cloudinary';
 import { storeCloth } from '@/lib/storeCloth';
-import { DailyLimitError, reserveUsage } from '@/lib/usage';
+import { DailyLimitError, releaseUsage, reserveUsage } from '@/lib/usage';
 import { NextResponse } from "next/server";
 import { connectDB } from "@/lib/mongodb";
 import { Cloth } from "@/models/Cloth";
@@ -57,26 +57,47 @@ export async function POST(req: Request) {
     }
 
     await connectDB();
-    await reserveUsage(session.user.email, 'photo');
-    let analysis;
+    const reservedDay = await reserveUsage(session.user.email, 'photo');
+    let saved = false;
     try {
-      analysis = await analyzePhoto(apiKey, image);
-    } catch (error) {
-      if (error instanceof DailyLimitError) throw error;
-      const info = geminiErrorInfo(error, apiKey, image[2]);
-      console.error('[clothes:POST] Gemini error:', JSON.stringify(info, null, 2));
-      if (info.status === 429) {
-        return NextResponse.json({ error: 'Analiz kotası doldu. Daha sonra tekrar dene.' },
-          { status: 429, headers: { 'Retry-After': '10' } });
+      let analysis;
+      try {
+        analysis = await analyzePhoto(apiKey, image);
+      } catch (error) {
+        if (error instanceof DailyLimitError) throw error;
+        const info = geminiErrorInfo(error, apiKey, image[2]);
+        console.error('[clothes:POST] Gemini error:', JSON.stringify(info, null, 2));
+        if (info.status === 429) {
+          return NextResponse.json({ error: 'Analiz kotası doldu. Daha sonra tekrar dene.' },
+            { status: 429, headers: { 'Retry-After': '10' } });
+        }
+        if (info.status === 503 || info.googleError?.status === 'UNAVAILABLE') {
+          return NextResponse.json(
+            { error: 'Yapay zekâ şu an yoğun. Kıyafet kaydedilmedi, birkaç saniye sonra tekrar dene.' },
+            { status: 503 },
+          );
+        }
+        return NextResponse.json(
+          { error: 'Fotoğraf analiz edilemedi. Kıyafet kaydedilmedi, lütfen tekrar dene.' },
+          { status: 502 },
+        );
       }
-      return NextResponse.json(
-        { error: 'Fotoğraf analiz edilemedi. Kıyafet kaydedilmedi, lütfen tekrar dene.' },
-        { status: 502 },
-      );
-    }
 
-    const newCloth = await storeCloth(session.user.email, imageBase64, analysis);
-    return NextResponse.json({ success: true, data: newCloth });
+      const newCloth = await storeCloth(session.user.email, imageBase64, analysis);
+      saved = true;
+      return NextResponse.json({ success: true, data: newCloth });
+    } finally {
+      if (!saved) {
+        try {
+          await releaseUsage(session.user.email, 'photo', reservedDay);
+        } catch (releaseError) {
+          console.error(
+            '[clothes:POST] releaseUsage error:',
+            releaseError instanceof Error ? releaseError.name : 'Unknown',
+          );
+        }
+      }
+    }
   } catch (error) {
     if (error instanceof DailyLimitError) return error.response();
     console.error("Clothes POST error:", error instanceof Error ? error.name : "Unknown");

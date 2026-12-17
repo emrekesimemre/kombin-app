@@ -1,6 +1,7 @@
 import { Type, type Schema } from '@google/genai';
-import { generateJson, stringList } from '@/lib/gemini';
+import { generateJson, isTransientGeminiError, stringList } from '@/lib/gemini';
 import { categories, isCategory } from '@/lib/categories';
+import { DailyLimitError } from '@/lib/usage';
 
 const listFields = ['colors', 'season', 'moods', 'tags'] as const;
 const analysisSchema: Schema = {
@@ -15,15 +16,57 @@ const analysisSchema: Schema = {
   },
 };
 
-export async function analyzePhoto(apiKey: string, image: RegExpExecArray) {
-  const analysis = await generateJson(apiKey, [
-    { text: 'Kıyafeti analiz et. Kategoriyi şemadan seç. Renkleri, mevsimleri, uygun ruh hallerini ve kısa stil etiketlerini Türkçe yaz. Elbise veya tulumu top olarak sınıflandır ve tags dizisine mutlaka elbise veya tulum etiketini ekle.' },
-    { inlineData: { mimeType: image[1].toLowerCase(), data: image[2] } },
-  ], analysisSchema);
+const retryBaseDelaysMs = [1000, 2000] as const;
+const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
-  const clean = cleanAnalysis(analysis);
-  if (!clean) throw new Error('Geçersiz analiz alanları');
-  return clean;
+export type AnalyzePhotoOptions = {
+  wait?: (ms: number) => Promise<void>;
+  jitterMs?: () => number;
+  maxTotalMs?: number;
+};
+
+export async function analyzePhoto(apiKey: string, image: RegExpExecArray, options?: AnalyzePhotoOptions) {
+  const wait = options?.wait ?? sleep;
+  const jitterMs = options?.jitterMs ?? (() => Math.floor(Math.random() * 250));
+  const deadline = Date.now() + (options?.maxTotalMs ?? 30_000);
+  const fallbackModel = process.env.GEMINI_FALLBACK_MODEL?.trim();
+
+  for (let attempt = 0; attempt <= retryBaseDelaysMs.length; attempt++) {
+    const remaining = deadline - Date.now();
+    const timeoutMs = Math.max(4_000, Math.min(12_000, remaining));
+    const useFallback = attempt === retryBaseDelaysMs.length && Boolean(fallbackModel);
+    try {
+      const analysis = await generateJson(
+        apiKey,
+        [
+          { text: 'Kıyafeti analiz et. Kategoriyi şemadan seç. Renkleri, mevsimleri, uygun ruh hallerini ve kısa stil etiketlerini Türkçe yaz. Elbise veya tulumu top olarak sınıflandır ve tags dizisine mutlaka elbise veya tulum etiketini ekle.' },
+          { inlineData: { mimeType: image[1].toLowerCase(), data: image[2] } },
+        ],
+        analysisSchema,
+        {
+          timeoutMs,
+          ...(useFallback ? { model: fallbackModel } : {}),
+        },
+      );
+
+      const clean = cleanAnalysis(analysis);
+      if (!clean) throw new Error('Geçersiz analiz alanları');
+      return clean;
+    } catch (error) {
+      if (error instanceof DailyLimitError) throw error;
+      const hasMoreAttempts = attempt < retryBaseDelaysMs.length;
+      if (!hasMoreAttempts || !isTransientGeminiError(error, apiKey, image[2])) {
+        throw error;
+      }
+      const delay = retryBaseDelaysMs[attempt] + jitterMs();
+      if (Date.now() + delay + 2_000 >= deadline) {
+        throw error;
+      }
+      await wait(delay);
+    }
+  }
+
+  throw new Error('Fotoğraf analiz edilemedi.');
 }
 
 export function cleanAnalysis(input: unknown) {

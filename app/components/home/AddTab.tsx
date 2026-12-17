@@ -7,7 +7,7 @@ import { maxPhotos, type useUploadQueue } from '@/app/hooks/useUploadQueue';
 import { categories, categoryName } from '@/lib/categories';
 import { useEffect, useRef, useState } from 'react';
 import { ClothImage } from './ClothImage';
-import { Camera, Crop, Images, LoaderCircle, RefreshCw, Sparkles, Sun, X } from 'lucide-react';
+import { Camera, Crop, Images, LoaderCircle, RefreshCw, RotateCcw, Sparkles, Sun, X } from 'lucide-react';
 
 function Preview({ file }: { file: File }) {
   const preview = useRef<HTMLImageElement>(null);
@@ -25,14 +25,23 @@ export default function AddTab({ queue, shopping, clothes }: {
   clothes: ClothItem[];
 }) {
   const checking = shopping.active;
-  const { files, select, results, isUploading, upload } = queue;
-  const file = checking ? shopping.file : files[results.length];
+  const { items, summary, isUploading, select, upload, retryItem, retryFailed } = queue;
+  const activeQueueItem = items.find(entry => entry.status === 'uploading') ?? items.find(entry => entry.status === 'idle');
+  const file = checking ? shopping.file : activeQueueItem?.draft;
   const busy = checking ? shopping.busy : isUploading;
-  const added = results.filter(result => 'item' in result).length;
-  const [cropIndex, setCropIndex] = useState<number | null>(null);
-  const editing = cropIndex === null ? undefined : checking ? shopping.file : files[cropIndex];
+  const [editingId, setEditingId] = useState<string | 'shopping' | null>(null);
+  const editing = editingId === null
+    ? undefined
+    : editingId === 'shopping'
+      ? shopping.file
+      : items.find(entry => entry.id === editingId && entry.status !== 'success' && entry.status !== 'uploading')?.draft;
   const gallery = useRef<HTMLInputElement>(null);
   const camera = useRef<HTMLInputElement>(null);
+
+  const activeCount = summary.uploadingCount + summary.idleCount;
+  const finishedInBatch = summary.total - activeCount;
+  const showQueue = items.length > 1 || summary.successCount > 0 || summary.errorCount > 0 || isUploading;
+  const showSummary = !isUploading && (summary.successCount > 0 || summary.errorCount > 0);
 
   function clearInputs() {
     if (gallery.current) gallery.current.value = '';
@@ -40,21 +49,23 @@ export default function AddTab({ queue, shopping, clothes }: {
   }
 
   function applyCrop(crop?: PhotoCrop) {
-    if (cropIndex === null) return;
-    if (checking) shopping.setCrop(crop);
-    else queue.setCrop(cropIndex, crop);
-    setCropIndex(null);
+    if (editingId === null) return;
+    if (editingId === 'shopping') shopping.setCrop(crop);
+    else queue.setCrop(editingId, crop);
+    setEditingId(null);
   }
 
-  function removePhoto(index: number) {
+  function removePhoto(id?: string) {
     if (busy) return;
     clearInputs();
-    if (cropIndex !== null) {
-      if (cropIndex === index) setCropIndex(null);
-      else if (cropIndex > index) setCropIndex(cropIndex - 1);
+    if (checking) {
+      if (editingId === 'shopping') setEditingId(null);
+      shopping.remove();
+      return;
     }
-    if (checking) shopping.remove();
-    else queue.remove(index);
+    if (!id) return;
+    if (editingId === id) setEditingId(null);
+    queue.remove(id);
   }
 
   function selectFile(event: React.ChangeEvent<HTMLInputElement>) {
@@ -100,11 +111,15 @@ export default function AddTab({ queue, shopping, clothes }: {
                     className="studio-remove"
                     type="button"
                     aria-label="Fotoğrafı kaldır"
-                    onClick={() => removePhoto(results.length)}
+                    onClick={() => removePhoto(activeQueueItem?.id)}
                   >
                     <X size={18} />
                   </button>
-                  <button className="crop-open" type="button" onClick={() => setCropIndex(results.length)}>
+                  <button
+                    className="crop-open"
+                    type="button"
+                    onClick={() => setEditingId(checking ? 'shopping' : (activeQueueItem?.id ?? null))}
+                  >
                     <Crop size={16} />Kırp
                   </button>
                 </>
@@ -124,7 +139,13 @@ export default function AddTab({ queue, shopping, clothes }: {
                 </button>
                 <button type="button" className="primary" disabled={busy} onClick={checking ? shopping.submit : upload}>
                   {busy ? <LoaderCircle className="spin" /> : <Sparkles />}
-                  {busy ? 'Analiz ediliyor…' : checking ? 'Uyumu kontrol et' : files.length > 1 ? `${files.length} parçayı ekle` : 'Dolaba ekle'}
+                  {busy
+                    ? 'Analiz ediliyor…'
+                    : checking
+                      ? 'Uyumu kontrol et'
+                      : summary.idleCount > 1
+                        ? `${summary.idleCount} parçayı ekle`
+                        : 'Dolaba ekle'}
                 </button>
               </div>
             ) : (
@@ -139,53 +160,124 @@ export default function AddTab({ queue, shopping, clothes }: {
         </>
       )}
       {!checking && <>
-        <div className="upload-status" role="status" aria-live="polite">
-          {isUploading ? (
-            <>
-              <p>{results.length + 1} / {files.length} parça analiz ediliyor…</p>
-              <progress value={results.length} max={files.length} aria-label="Tamamlanan fotoğraflar" />
-            </>
-          ) : results.length > 0 && <p>{added} parça eklendi · {results.length - added} başarısız</p>}
-        </div>
-        {(results.length > 0 || files.length > 1) && (
+        {isUploading && (
+          <div className="upload-status" role="status" aria-live="polite">
+            <p>{Math.min(summary.total, finishedInBatch + 1)} / {summary.total} parça analiz ediliyor…</p>
+            <progress value={finishedInBatch} max={summary.total} aria-label="Tamamlanan fotoğraflar" />
+          </div>
+        )}
+        {showSummary && (
+          <div className={summary.errorCount > 0 ? 'upload-summary has-error' : 'upload-summary'} role="status" aria-live="polite">
+            <span>
+              {summary.errorCount > 0
+                ? `${summary.successCount} parça eklendi · ${summary.errorCount} parça eklenemedi`
+                : `${summary.successCount} parça eklendi`}
+            </span>
+            {summary.retryableErrorCount > 1 && (
+              <button type="button" className="secondary retry-all" onClick={retryFailed}>
+                <RotateCcw size={14} />Hatalıları tekrar dene ({summary.retryableErrorCount})
+              </button>
+            )}
+          </div>
+        )}
+        {showQueue && (
           <ol className="panel photo-queue" aria-label="Fotoğraf yükleme listesi">
-            {results.map((result, i) => (
-              <li className="row" key={`done-${i}`}>
-                {'item' in result ? (
-                  <>
-                    <ClothImage src={result.item.imageUrl} alt={categoryName(result.item.category)} />
-                    <div>
-                      <strong>{categoryName(result.item.category)}</strong>
-                      <p className="muted">{result.item.tags?.slice(0, 3).join(' · ')}</p>
+            {items.map((entry, index) => {
+              if (entry.status === 'success' && entry.item) {
+                return (
+                  <li className="row" key={entry.id}>
+                    <ClothImage src={entry.item.imageUrl} alt={categoryName(entry.item.category)} />
+                    <div className="queue-meta">
+                      <strong>{categoryName(entry.item.category)}</strong>
+                      {entry.item.tags?.length ? (
+                        <p className="muted">{entry.item.tags.slice(0, 3).join(' · ')}</p>
+                      ) : null}
                     </div>
-                    <span className="tip">Eklendi</span>
-                  </>
-                ) : <p className="muted">{i + 1}. fotoğraf · {result.error}</p>}
-              </li>
-            ))}
-            {files.slice(results.length).map((photo, i) => {
-              const photoIndex = results.length + i;
+                    <span className="queue-badge is-success">Eklendi</span>
+                  </li>
+                );
+              }
+
+              if (entry.status === 'error') {
+                return (
+                  <li className="queue-item-error" key={entry.id}>
+                    <div className="queue-thumb">
+                      <Preview file={selectedFile(entry.draft)} />
+                      {!isUploading && (
+                        <button
+                          type="button"
+                          className="queue-remove"
+                          aria-label="Fotoğrafı kaldır"
+                          onClick={() => removePhoto(entry.id)}
+                        >
+                          <X size={13} />
+                        </button>
+                      )}
+                    </div>
+                    <div className="queue-error-body">
+                      <div className="queue-error-head">
+                        <strong>{index + 1}. fotoğraf</strong>
+                        <span className="queue-badge is-error">Eklenemedi</span>
+                      </div>
+                      <p className="queue-error-text">{entry.errorMessage || 'Yükleme başarısız oldu.'}</p>
+                      {!isUploading && (
+                        <div className="queue-error-actions">
+                          {entry.retryable && (
+                            <button
+                              type="button"
+                              className="queue-action-btn primary-mini"
+                              onClick={() => retryItem(entry.id)}
+                            >
+                              <RotateCcw size={13} />Tekrar dene
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="queue-action-btn"
+                            aria-label={`${index + 1}. fotoğrafı kırp`}
+                            onClick={() => setEditingId(entry.id)}
+                          >
+                            <Crop size={13} />Kırp
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </li>
+                );
+              }
+
               return (
-                <li className="row" key={`pending-${photoIndex}`}>
+                <li className="row" key={entry.id}>
                   <div className="queue-thumb">
-                    <Preview file={selectedFile(photo)} />
+                    <Preview file={selectedFile(entry.draft)} />
                     {!isUploading && (
                       <button
                         type="button"
                         className="queue-remove"
                         aria-label="Fotoğrafı kaldır"
-                        onClick={() => removePhoto(photoIndex)}
+                        onClick={() => removePhoto(entry.id)}
                       >
                         <X size={13} />
                       </button>
                     )}
                   </div>
-                  <span>{photoIndex + 1}. fotoğraf</span>
-                  {isUploading ? <span className="tip">{i === 0 ? 'Analiz ediliyor' : 'Bekliyor'}</span> : (
-                    <button className="tip" type="button" aria-label={`${photoIndex + 1}. fotoğrafı kırp`} onClick={() => setCropIndex(photoIndex)}>
-                      {photo.crop && <span>Kırpıldı</span>}<Crop size={15} />Kırp
+                  <div className="queue-meta">
+                    <span>{index + 1}. fotoğraf</span>
+                    {entry.draft.crop && <span className="muted">Kırpıldı</span>}
+                  </div>
+                  {!isUploading && (
+                    <button
+                      className="tip"
+                      type="button"
+                      aria-label={`${index + 1}. fotoğrafı kırp`}
+                      onClick={() => setEditingId(entry.id)}
+                    >
+                      <Crop size={15} />Kırp
                     </button>
                   )}
+                  <span className={entry.status === 'uploading' ? 'queue-badge is-uploading' : 'queue-badge is-idle'}>
+                    {entry.status === 'uploading' ? 'Ekleniyor…' : 'Sırada'}
+                  </span>
                 </li>
               );
             })}
@@ -195,7 +287,7 @@ export default function AddTab({ queue, shopping, clothes }: {
           {categories.map(({ id, label }) => <span key={id}>{label}</span>)}
         </div>
       </>}
-      {editing && !busy && <ImageCropModal photo={editing} onClose={() => setCropIndex(null)} onApply={applyCrop} />}
+      {editing && !busy && <ImageCropModal photo={editing} onClose={() => setEditingId(null)} onApply={applyCrop} />}
     </section>
   );
 }

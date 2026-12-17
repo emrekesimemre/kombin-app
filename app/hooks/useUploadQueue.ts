@@ -1,11 +1,21 @@
-import { selectedFile, type Crop, type PhotoDraft } from '../components/imageCrop';
+import { type Crop } from '../components/imageCrop';
 import { useEffect, useRef, useState } from 'react';
 import imageCompression from 'browser-image-compression';
 import { toast } from 'react-toastify';
+import {
+  classifyUploadFailure,
+  createQueueItems,
+  getQueueSummary,
+  maxPhotos,
+  removeQueueEntry,
+  runUploadBatch,
+  setDraftCrop,
+  type UploadOutcome,
+  type UploadQueueItem,
+} from '@/lib/uploadQueue';
 import type { ClothItem } from '../components/home/types';
 
-export const maxPhotos = 8;
-type Result = { item: ClothItem } | { error: string; limit?: boolean };
+export { maxPhotos };
 
 export async function compressPhoto(file: File, signal: AbortSignal) {
   const compressed = await imageCompression(file, {
@@ -14,7 +24,7 @@ export async function compressPhoto(file: File, signal: AbortSignal) {
   return imageCompression.getDataUrlFromFile(compressed);
 }
 
-async function uploadPhoto(file: File, signal: AbortSignal): Promise<Result> {
+async function uploadPhoto(file: File, signal: AbortSignal): Promise<UploadOutcome> {
   const imageBase64 = await compressPhoto(file, signal);
   const send = () => fetch('/api/clothes', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -23,8 +33,8 @@ async function uploadPhoto(file: File, signal: AbortSignal): Promise<Result> {
   });
   let response = await send();
   if (response.status === 429 && !response.headers.has('Retry-After')) {
-    const body = await response.json();
-    return { error: body.error, limit: body.code === 'DAILY_LIMIT' };
+    const body = await response.json().catch(() => null);
+    return { ok: false, ...classifyUploadFailure(response.status, body) };
   }
   // Retry only an explicit rejection, never an ambiguous POST timeout.
   if (response.status === 429) {
@@ -38,75 +48,100 @@ async function uploadPhoto(file: File, signal: AbortSignal): Promise<Result> {
       response = await send();
     }
   }
-  const body = await response.json();
+  const body = await response.json().catch(() => null);
   if (!response.ok || !body?.success || !body.data?._id) {
-    return { error: body?.error || 'Yükleme başarısız oldu.', limit: body?.code === 'DAILY_LIMIT' };
+    return { ok: false, ...classifyUploadFailure(response.status, body) };
   }
-  return { item: body.data };
+  return { ok: true, item: body.data };
 }
 
 export function useUploadQueue(onAdded: (item: ClothItem) => void) {
-  const [files, setFiles] = useState<PhotoDraft[]>([]);
-  const [results, setResults] = useState<Result[]>([]);
+  const [items, setItems] = useState<UploadQueueItem[]>([]);
+  const itemsRef = useRef<UploadQueueItem[]>([]);
   const [isUploading, setUploading] = useState(false);
   const running = useRef<AbortController | null>(null);
   useEffect(() => () => running.current?.abort(), []);
+
+  function updateItems(updater: (current: UploadQueueItem[]) => UploadQueueItem[]) {
+    const next = updater(itemsRef.current);
+    itemsRef.current = next;
+    setItems(next);
+  }
 
   function select(selection: File[]) {
     if (!selection.length || running.current) return;
     if (selection.length > maxPhotos) {
       toast.warning(`En fazla ${maxPhotos} fotoğraf seçebilirsin. İlk ${maxPhotos} fotoğraf alındı.`);
     }
-    setFiles(selection.slice(0, maxPhotos).map(original => ({ original })));
-    setResults([]);
+    updateItems(() => createQueueItems(selection));
   }
 
-  function setCrop(index: number, crop?: Crop) {
+  function setCrop(id: string, crop?: Crop) {
     if (running.current) return;
-    setFiles(current => current.map((photo, i) => i === index ? { ...photo, crop } : photo));
+    updateItems(current => setDraftCrop(current, id, crop));
   }
 
-  function remove(index: number) {
+  function remove(id: string) {
     if (running.current) return;
-    setFiles(current => {
-      const next = current.filter((_, i) => i !== index);
-      if (next.length === 0) setResults([]);
-      return next;
-    });
+    updateItems(current => removeQueueEntry(current, id));
   }
 
-  async function upload() {
-    if (!files.length || running.current) return;
+  async function executeBatch(targetIds: string[]) {
+    if (!targetIds.length || running.current) return;
     const controller = new AbortController();
     running.current = controller;
     setUploading(true);
-    let added = 0;
     try {
-      for (const [index, file] of files.entries()) {
-        const result: Result = await uploadPhoto(selectedFile(file), controller.signal).catch(() => ({
-          error: 'Fotoğraf işlenemedi veya bağlantı kesildi.',
-        }));
-        if (controller.signal.aborted) return;
-        if ('item' in result) {
-          added++;
-          onAdded(result.item);
-        }
-        if ('error' in result && result.limit) {
-          const skipped = files.length - index - 1;
-          setResults(previous => [...previous, result, ...Array.from({ length: skipped },
-            () => ({ error: 'Günlük limit nedeniyle gönderilmedi.' }))]);
-          break;
-        }
-        setResults(previous => [...previous, result]);
+      const { succeeded } = await runUploadBatch({
+        initialItems: itemsRef.current,
+        targetIds,
+        uploadOne: uploadPhoto,
+        signal: controller.signal,
+        onUpdate: updateItems,
+        onAdded,
+      });
+      if (controller.signal.aborted) return;
+      const finalSummary = getQueueSummary(itemsRef.current);
+      if (finalSummary.errorCount === 0 && finalSummary.idleCount === 0 && finalSummary.successCount > 0) {
+        toast.success(`${finalSummary.successCount} parça dolabına eklendi.`);
+      } else if (succeeded > 0 && finalSummary.errorCount > 0) {
+        // Keep failed items and persistent summary visible in AddTab without auto-dismissing.
       }
-      setFiles([]);
-      if (added === files.length) toast.success(`${added} parça dolabına eklendi.`);
-      else toast.warning(`${added} parça eklendi, ${files.length - added} yükleme başarısız.`);
     } finally {
       running.current = null;
       if (!controller.signal.aborted) setUploading(false);
     }
   }
 
-  return { files, select, setCrop, remove, results, isUploading, upload };
+  async function upload() {
+    const targetIds = itemsRef.current.filter(entry => entry.status === 'idle').map(entry => entry.id);
+    await executeBatch(targetIds);
+  }
+
+  async function retryItem(id: string) {
+    const entry = itemsRef.current.find(item => item.id === id);
+    if (!entry || entry.status !== 'error' || !entry.retryable) return;
+    await executeBatch([id]);
+  }
+
+  async function retryFailed() {
+    const targetIds = itemsRef.current
+      .filter(entry => entry.status === 'error' && entry.retryable)
+      .map(entry => entry.id);
+    await executeBatch(targetIds);
+  }
+
+  const summary = getQueueSummary(items);
+
+  return {
+    items,
+    summary,
+    isUploading,
+    select,
+    setCrop,
+    remove,
+    upload,
+    retryItem,
+    retryFailed,
+  };
 }

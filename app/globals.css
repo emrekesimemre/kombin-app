@@ -393,6 +393,33 @@ h1 em { color: var(--bronze); }
   background: var(--paper); color: var(--ink); border: 1px solid var(--line);
   box-shadow: 0 2px 8px #14141324;
 }
+.queue-meta { min-width: 0; flex: 1; display: grid; gap: 2px; }
+.upload-summary {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 12px 14px; border-radius: 14px; border: var(--edge);
+  background: var(--paper); font-size: 13px; font-weight: 600;
+}
+.upload-summary.has-error { border-color: rgba(140, 54, 38, 0.28); background: #FCF6F4; color: #7C2F21; }
+.retry-all { min-height: 36px; padding: 6px 12px; font-size: 12px; border-radius: 999px; }
+.queue-badge {
+  flex-shrink: 0; display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 600;
+}
+.queue-badge.is-idle { background: var(--studio); color: var(--muted); }
+.queue-badge.is-uploading { background: #F4EDE4; color: var(--bronze); }
+.queue-badge.is-success { background: #F2EFEA; color: var(--bronze); }
+.queue-badge.is-error { background: #F9EAE6; color: #8c3626; }
+.photo-queue .queue-item-error { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px 12px; align-items: start; }
+.queue-error-body { display: grid; gap: 6px; min-width: 0; }
+.queue-error-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.queue-error-text { color: #8c3626; font-size: 12px; line-height: 1.4; }
+.queue-error-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 2px; }
+.queue-action-btn {
+  display: inline-flex; align-items: center; gap: 5px; min-height: 34px; padding: 4px 11px;
+  border-radius: 999px; font-size: 12px; font-weight: 600;
+  border: 1px solid #dedad4; background: var(--paper); color: var(--ink);
+}
+.queue-action-btn.primary-mini { background: var(--ink); color: var(--paper); border-color: var(--ink); }
 .photo-queue button.tip { min-height: 44px; gap: 5px; font-weight: 600; }
 .photo-queue button.tip span { color: var(--muted); font-weight: 400; margin-right: 4px; }
 
