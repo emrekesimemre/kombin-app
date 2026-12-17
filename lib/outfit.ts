@@ -1,5 +1,6 @@
-import { reserveUsage } from '@/lib/usage';
+import { DailyLimitError, reserveUsage } from '@/lib/usage';
 import { normalizeCategory } from '@/lib/categories';
+import { storedPhoto } from './cloudinary';
 import { Cloth } from '@/models/Cloth';
 import type { Types } from 'mongoose';
 import { Type, type Schema } from '@google/genai';
@@ -58,11 +59,14 @@ function pickFallbackOutfit(items: WardrobeItem[], anchor?: WardrobeItem) {
   return picked.length ? picked : items.slice(0, 1);
 }
 
-export async function loadWardrobe(userEmail: string): Promise<WardrobeItem[]> {
-  const clothesRaw = await Cloth.find({ userEmail })
-    .select('_id category colors season moods tags description')
+export async function loadWardrobe(userEmail: string, photoIds?: Map<string, string>): Promise<WardrobeItem[]> {
+  const clothesRaw = await Cloth.find({ userEmail, ...storedPhoto })
+    .select('_id category colors season moods tags description publicId')
     .sort({ createdAt: -1, _id: 1 })
-    .lean<Array<Partial<Omit<WardrobeItem, '_id'>> & { _id: Types.ObjectId }>>();
+    .lean<Array<Partial<Omit<WardrobeItem, '_id'>> & { _id: Types.ObjectId; publicId: string }>>();
+
+  // Keep storage identifiers out of Gemini prompts.
+  if (photoIds) for (const item of clothesRaw) photoIds.set(item._id.toString(), item.publicId);
 
   return clothesRaw.map((item) => ({
     _id: item._id.toString(),
@@ -148,7 +152,8 @@ ${previous.length ? 'Mümkünse önceki seçimden farklı parçalar kullan: ' + 
       outfit,
       explanation: explanation.trim(),
     };
-  } catch {
+  } catch (error) {
+    if (error instanceof DailyLimitError) throw error;
     return fallback();
   }
 }

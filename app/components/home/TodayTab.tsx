@@ -76,7 +76,7 @@ function DailyLook({ activity, clothes, weather }: Pick<TodayProps, 'activity' |
   }
 
   if (pending) return <OutfitSkeleton />;
-  if (!look) return <LoadError message="Günün kombini alınamadı." retry={() => reload(false)} />;
+  if (!look) return <LoadError message={error || "Günün kombini alınamadı."} retry={() => reload(false)} />;
   const pieces = clothes.filter(item => look.ids.includes(item._id));
   return (
     <article className="panel flow daily">

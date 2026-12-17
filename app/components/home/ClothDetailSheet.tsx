@@ -40,7 +40,7 @@ export function ClothDetailSheet({ item, onClose, onUpdate, onAnchor }: {
 
   return (
     <ActionDialog sheet title="Parça detayları" action="Kaydet" onClose={onClose} onSubmit={save}>
-      <ClothImage src={item.imageUrl} alt={categoryName(item.category)} />
+      <ClothImage src={item.detailUrl || item.imageUrl} alt={categoryName(item.category)} />
       <p className="muted">{wearLabel(item.wearCount, item.lastWornAt)}</p>
       <button type="button" className="secondary" onClick={() => onAnchor(item._id)}>
         <Sparkles />Bu parçayla kombin oluştur

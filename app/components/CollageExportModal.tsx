@@ -5,15 +5,15 @@ import { Download, Maximize2, Share2, X } from 'lucide-react';
 import { formats, renderCollage, themes, type Options, type Selection } from './collage';
 
 export function CollageButton({ pieces, title }: Selection) {
-  const [selection, setSelection] = useState<Selection>();
+  const [open, setOpen] = useState(false);
   if (!pieces.length) return null;
   return (
     <>
       <button type="button" className="secondary" aria-haspopup="dialog"
-        onClick={() => setSelection({ pieces, title: title.trim() })}>
+        onClick={() => setOpen(true)}>
         <Share2 />Paylaş / Kolaj
       </button>
-      {selection && <CollageExportModal {...selection} onClose={() => setSelection(undefined)} />}
+      {open && <CollageExportModal pieces={pieces} title={title.trim()} onClose={() => setOpen(false)} />}
     </>
   );
 }
@@ -52,7 +52,7 @@ export default function CollageExportModal({ pieces, title, onClose }: Selection
           <button type="button" aria-pressed={fit === 'contain'} onClick={() => setFit('contain')}>Sığdır</button>
           <button type="button" aria-pressed={fit === 'cover'} onClick={() => setFit('cover')}>Doldur</button>
         </div>
-        <Preview key={format + theme + fit} fit={fit} pieces={pieces} title={title} format={format} theme={theme} />
+        <Preview key={format + theme + fit + title + pieces.map(piece => piece.detailUrl).join()} fit={fit} pieces={pieces} title={title} format={format} theme={theme} />
       </div>
     </dialog>
   );

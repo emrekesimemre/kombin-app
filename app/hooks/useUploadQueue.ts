@@ -1,3 +1,4 @@
+import { selectedFile, type Crop, type PhotoDraft } from '../components/imageCrop';
 import { useEffect, useRef, useState } from 'react';
 import imageCompression from 'browser-image-compression';
 import { toast } from 'react-toastify';
@@ -45,7 +46,7 @@ async function uploadPhoto(file: File, signal: AbortSignal): Promise<Result> {
 }
 
 export function useUploadQueue(onAdded: (item: ClothItem) => void) {
-  const [files, setFiles] = useState<File[]>([]);
+  const [files, setFiles] = useState<PhotoDraft[]>([]);
   const [results, setResults] = useState<Result[]>([]);
   const [isUploading, setUploading] = useState(false);
   const running = useRef<AbortController | null>(null);
@@ -56,8 +57,13 @@ export function useUploadQueue(onAdded: (item: ClothItem) => void) {
     if (selection.length > maxPhotos) {
       toast.warning(`En fazla ${maxPhotos} fotoğraf seçebilirsin. İlk ${maxPhotos} fotoğraf alındı.`);
     }
-    setFiles(selection.slice(0, maxPhotos));
+    setFiles(selection.slice(0, maxPhotos).map(original => ({ original })));
     setResults([]);
+  }
+
+  function setCrop(index: number, crop?: Crop) {
+    if (running.current) return;
+    setFiles(current => current.map((photo, i) => i === index ? { ...photo, crop } : photo));
   }
 
   async function upload() {
@@ -68,7 +74,7 @@ export function useUploadQueue(onAdded: (item: ClothItem) => void) {
     let added = 0;
     try {
       for (const [index, file] of files.entries()) {
-        const result: Result = await uploadPhoto(file, controller.signal).catch(() => ({
+        const result: Result = await uploadPhoto(selectedFile(file), controller.signal).catch(() => ({
           error: 'Fotoğraf işlenemedi veya bağlantı kesildi.',
         }));
         if (controller.signal.aborted) return;
@@ -93,5 +99,5 @@ export function useUploadQueue(onAdded: (item: ClothItem) => void) {
     }
   }
 
-  return { files, select, results, isUploading, upload };
+  return { files, select, setCrop, results, isUploading, upload };
 }

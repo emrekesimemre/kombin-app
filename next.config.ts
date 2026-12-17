@@ -14,6 +14,10 @@ const withPWA = withPWAInit({
         handler: "NetworkOnly",
         options: { fetchOptions: { cache: "no-store" } },
       },
+      {
+        urlPattern: ({ url }) => url.hostname === 'res.cloudinary.com',
+        handler: 'NetworkOnly',
+      },
       ...runtimeCaching.filter((rule) => rule.options?.cacheName !== "apis"),
     ],
   },

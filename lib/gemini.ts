@@ -1,3 +1,4 @@
+import { reserveGeminiRequest } from './usage';
 import { GoogleGenAI, Type, type Part, type Schema } from '@google/genai';
 
 export const stringList: Schema = { type: Type.ARRAY, items: { type: Type.STRING } };
@@ -26,13 +27,14 @@ export function geminiErrorInfo(error: unknown, apiKey: string, imageData: strin
 export async function generateJson(apiKey: string, contents: Part[], responseSchema: Schema) {
   // AI Studio AQ. keys use the Gemini API, even if the host defaults to Vertex AI.
   const client = new GoogleGenAI({ apiKey, enterprise: apiKey.startsWith('AQ.') ? false : undefined });
+  await reserveGeminiRequest();
   const result = await client.models.generateContent({
     model: 'gemini-3.5-flash-lite',
     contents,
     config: {
       responseMimeType: 'application/json',
       responseSchema,
-      httpOptions: { timeout: 15_000 },
+      httpOptions: { timeout: 15_000, retryOptions: { attempts: 1 } },
       abortSignal: AbortSignal.timeout(15_000),
     },
   });

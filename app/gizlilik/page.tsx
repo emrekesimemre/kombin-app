@@ -28,7 +28,12 @@ export default function PrivacyPage() {
           <p><strong>Fotoğraf eklediğinde</strong> görsel tarayıcında sıkıştırılır ve kıyafet
             analizi için Google Gemini API üzerinden işlenir. Fotoğrafın tamamı gönderilir.
             Yüzlerin, belgelerin ve kişisel bilgilerin kadraja girmemesine dikkat et.</p>
-          <p>Analiz başarılı olursa fotoğrafı ve kıyafetin özelliklerini dolabına kaydederiz.
+          <p>Dolabına eklediğin kıyafetlerin fotoğraflarını Cloudinary’de saklarız.
+            Veritabanında görsel kimliğini ve kıyafet özelliklerini tutarız.
+            Fotoğraflarını imzalı bağlantılarla gösteririz. Bu bağlantılar süre sınırı olmadan
+            geçerli olabilir. Bağlantıyı alan kişiler de görseli açabildiği için bağlantıları gizli tut.
+            Alışveriş kontrolünde fotoğraf Gemini’ye analiz için gönderilir.
+            Yalnızca “Aldım, Dolabıma Ekle” dersen Cloudinary’ye kaydedilir.
             Kombin önerisi için Gemini’ye parça kimlikleri, özellikler, seçtiğin ruh hali
             ve varsa hava durumu bilgisi gönderilir. Bu aşamada fotoğraflar tekrar gönderilmez.</p>
           <p>Konum izni verirsen hava tahmini almak için koordinatların OpenWeather’a iletilir.
@@ -37,7 +42,8 @@ export default function PrivacyPage() {
             birlikte saklanır. Günlük öneri ve kullanım sayaçları yeni kullanımda güncellenir.
             Profil sekmesinde <strong>Hesabımı Sil</strong> işlemini onaylayarak hesabını ve
             uygulama veritabanında hesabına bağlı tüm verileri kalıcı olarak silebilirsin.
-            Bu işlem geri alınamaz. Hizmet sağlayıcıların kendi işlem kayıtları ayrı saklama
+            Bir kıyafeti veya hesabını silerken ilgili görselleri Cloudinary’den de sileriz.
+            Önbelleklerin güncellenmesi zaman alabilir. Bu işlem geri alınamaz. Hizmet sağlayıcıların kendi işlem kayıtları ayrı saklama
             sürelerine tabi olabilir.</p>
         </section>
         <section className="flow">
@@ -53,7 +59,8 @@ export default function PrivacyPage() {
             kullanımın ölçülmesi için gereken sınırlı verileri temel hak ve özgürlüklerine
             zarar vermeyen meşru menfaat kapsamında işleriz (m. 5/2-f).</p>
           <p><strong>Alıcılar.</strong> Barındırma ve veritabanı sağlayıcıları uygulamayı
-            çalıştırmak ve kayıtlarını saklamak için verileri işler. Google kimlik doğrulama
+            çalıştırmak ve kayıtlarını saklamak için verileri işler. Cloudinary görselleri saklar, boyutlandırır ve cihazına iletir.
+            Bu işlem sırasında fotoğrafların yurt dışına aktarılabilir. Google kimlik doğrulama
             ve Gemini analizlerinde, OpenWeather hava tahmininde, Resend şifre sıfırlama
             e-postalarının gönderiminde, Vercel Analytics sayfa kullanımının ölçülmesinde
             görev alır. Bu hizmetler kapsamında veriler yurt dışında işlenebilir.</p>
@@ -75,8 +82,9 @@ export default function PrivacyPage() {
             koru ve hizmetin kullanım sınırlarını aşmaya çalışma.</p>
           <p>Fotoğraf analizleri ve stil önerileri hatalı olabilir. Kıyafet bilgilerini
             Dolabım sekmesinden kontrol edip düzenleyebilirsin.</p>
-          <p>Her hesap günde en fazla 30 fotoğraf analizi, 20 kombin oluşturma ve 5 manuel
-            yenileme isteği başlatabilir. İşleme alınan istekler başarısız olsa da sayılabilir.
+          <p>Her hesap günde en fazla 25 fotoğraf analizi, 5 kombin oluşturma, 2 manuel
+            yenileme ve 3 alışveriş kontrolü başlatabilir. Yoğunluk durumunda ortak hizmet
+            sınırına daha erken ulaşılabilir. İşleme alınan istekler başarısız olsa da sayılabilir.
             Günün ilk otomatik önerisi ve kayıtlı öneriyi görüntülemek yenileme hakkını kullanmaz.
             Hakların Türkiye saatiyle gece yarısında yenilenir.</p>
         </section>

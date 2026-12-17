@@ -1,3 +1,4 @@
+import { destroyPhoto } from '@/lib/cloudinary';
 import mongoose from 'mongoose';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
@@ -22,11 +23,27 @@ export async function GET() {
 export async function DELETE() {
   const userEmail = (await getServerSession(authOptions))?.user?.email;
   if (!userEmail) return Response.json({}, { status: 401 });
-  await mongoose.connection.transaction(async session => {
-    await Favorite.deleteMany({ userEmail }, { session });
-    await Cloth.deleteMany({ userEmail }, { session });
-    await Wear.deleteMany({ userEmail }, { session });
-    await User.deleteOne({ email: userEmail }, { session });
-  });
-  return Response.json({ success: true });
+  const photoIds = await Cloth.distinct('publicId', { userEmail }) as string[];
+  // Keep the identifiers for retry until all remote deletes are confirmed.
+  for (let index = 0; index < photoIds.length; index += 6) {
+    const batch = await Promise.allSettled(photoIds.slice(index, index + 6).map(destroyPhoto));
+    if (batch.some(result => result.status === 'rejected')) {
+      return Response.json({ error: 'Bazı görseller silinemedi. Hesabın açık kaldı. Silmeyi tamamlamak için tekrar dene.' },
+        { status: 502 });
+    }
+  }
+  try {
+    await mongoose.connection.transaction(async session => {
+      await User.deleteOne({ email: userEmail }, { session });
+      const added = await Cloth.exists({ userEmail, publicId: { $exists: true, $nin: photoIds } }).session(session);
+      if (added) throw new Error('Concurrent upload');
+      await Favorite.deleteMany({ userEmail }, { session });
+      await Cloth.deleteMany({ userEmail }, { session });
+      await Wear.deleteMany({ userEmail }, { session });
+    });
+    return Response.json({ success: true });
+  } catch {
+    console.error('Account deletion transaction failed');
+    return Response.json({ error: 'Görseller silindi ancak hesap silme tamamlanamadı. Lütfen tekrar dene.' }, { status: 500 });
+  }
 }

@@ -1,11 +1,13 @@
+import ImageCropModal from '../ImageCropModal';
+import { selectedFile, type Crop as PhotoCrop } from '../imageCrop';
 import type { useShoppingCheck } from '@/app/hooks/useShoppingCheck';
 import type { ClothItem } from './types';
 import { ShoppingResult } from './ShoppingResult';
 import { maxPhotos, type useUploadQueue } from '@/app/hooks/useUploadQueue';
 import { categories, categoryName } from '@/lib/categories';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ClothImage } from './ClothImage';
-import { Camera, Images, LoaderCircle, RefreshCw, Sparkles, Sun } from 'lucide-react';
+import { Camera, Crop, Images, LoaderCircle, RefreshCw, Sparkles, Sun } from 'lucide-react';
 
 function Preview({ file }: { file: File }) {
   const preview = useRef<HTMLImageElement>(null);
@@ -27,8 +29,17 @@ export default function AddTab({ queue, shopping, clothes }: {
   const file = checking ? shopping.file : files[results.length];
   const busy = checking ? shopping.busy : isUploading;
   const added = results.filter(result => 'item' in result).length;
+  const [cropIndex, setCropIndex] = useState<number | null>(null);
+  const editing = cropIndex === null ? undefined : checking ? shopping.file : files[cropIndex];
   const gallery = useRef<HTMLInputElement>(null);
   const camera = useRef<HTMLInputElement>(null);
+
+  function applyCrop(crop?: PhotoCrop) {
+    if (cropIndex === null) return;
+    if (checking) shopping.setCrop(crop);
+    else queue.setCrop(cropIndex, crop);
+    setCropIndex(null);
+  }
 
   function selectFile(event: React.ChangeEvent<HTMLInputElement>) {
     const photos = Array.from(event.target.files ?? []);
@@ -46,26 +57,34 @@ export default function AddTab({ queue, shopping, clothes }: {
       {checking && shopping.result ? <ShoppingResult shopping={shopping} clothes={clothes} /> : (
         <>
           <div>
-            <p className="eyebrow">{checking ? 'Alışveriş · Günde 5 kontrol' : 'Stüdyo'}</p>
+            <p className="eyebrow">{checking ? 'Alışveriş · Günde 3 kontrol' : 'Stüdyo'}</p>
             <h1>{checking ? <>Satın almalı <em>mıyım?</em></> : <>Yeni <em>parça</em></>}</h1>
             <p className="muted">{checking ? 'Ürünü kaydetmeden dolabınla uyumunu gör.' : 'Fotoğrafını ekle, yapay zekâ parçanı tanımlasın.'}</p>
           </div>
           <input hidden ref={gallery} multiple={!checking} type="file" accept="image/*" onChange={selectFile} />
           <input hidden ref={camera} type="file" accept="image/*" capture="environment" onChange={selectFile} />
           <div className="panel studio" aria-busy={busy}>
-            <button className="frame" disabled={busy} onClick={() => gallery.current?.click()}
-              aria-label={file ? 'Fotoğrafı değiştir' : 'Galeriden fotoğraf seç'}>
-              {file ? (
-                <Preview file={file} />
-              ) : (
-                <>
-                  <span className="sketch" aria-hidden="true" />
-                  <strong>Galeriden seç</strong>
-                  <span className="muted">{checking ? 'Tek ürün fotoğrafı' : `Her karede bir parça · En fazla ${maxPhotos} fotoğraf`}</span>
-                </>
+            <div className="studio-preview">
+              <button className="frame" disabled={busy} onClick={() => gallery.current?.click()}
+                aria-label={file ? 'Fotoğrafı değiştir' : 'Galeriden fotoğraf seç'}>
+                {file ? (
+                  <Preview file={selectedFile(file)} />
+                ) : (
+                  <>
+                    <span className="sketch" aria-hidden="true" />
+                    <strong>Galeriden seç</strong>
+                    <span className="muted">{checking ? 'Tek ürün fotoğrafı' : `Her karede bir parça · En fazla ${maxPhotos} fotoğraf`}</span>
+                  </>
+                )}
+                {busy && <span className="scan" />}
+              </button>
+              {file && !busy && (
+                <button className="crop-open" type="button" onClick={() => setCropIndex(0)}>
+                  <Crop size={16} />Kırp
+                </button>
               )}
-              {busy && <span className="scan" />}
-            </button>
+              {file?.crop && <span className="crop-mark">Kırpıldı</span>}
+            </div>
             {file ? (
               <div className="row">
                 <button className="secondary" disabled={busy} onClick={() => gallery.current?.click()}
@@ -113,9 +132,13 @@ export default function AddTab({ queue, shopping, clothes }: {
             ))}
             {files.slice(results.length).map((photo, i) => (
               <li className="row" key={results.length + i}>
-                <Preview file={photo} />
+                <Preview file={selectedFile(photo)} />
                 <span>{results.length + i + 1}. fotoğraf</span>
-                <span className="tip">{isUploading && i === 0 ? 'Analiz ediliyor' : 'Bekliyor'}</span>
+                {isUploading ? <span className="tip">{i === 0 ? 'Analiz ediliyor' : 'Bekliyor'}</span> : (
+                  <button className="tip" type="button" aria-label={`${i + 1}. fotoğrafı kırp`} onClick={() => setCropIndex(i)}>
+                    {photo.crop && <span>Kırpıldı</span>}<Crop size={15} />Kırp
+                  </button>
+                )}
               </li>
             ))}
           </ol>
@@ -124,6 +147,7 @@ export default function AddTab({ queue, shopping, clothes }: {
           {categories.map(({ id, label }) => <span key={id}>{label}</span>)}
         </div>
       </>}
+      {editing && !busy && <ImageCropModal photo={editing} onClose={() => setCropIndex(null)} onApply={applyCrop} />}
     </section>
   );
 }

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { connectDB } from '@/lib/mongodb';
+import { presentPhoto, storedPhoto } from '@/lib/cloudinary';
 import { Favorite } from '@/models/Favorite';
 import { Cloth } from '@/models/Cloth';
 import { isObjectIdOrHexString } from 'mongoose';
@@ -23,7 +24,7 @@ export async function POST(req: Request) {
     const uniqueIds = [...new Set(clothIds.map((id: string) => id.toLowerCase()))];
     const userEmail = session.user.email;
     await connectDB();
-    const ownedCount = await Cloth.countDocuments({ userEmail, _id: { $in: uniqueIds } });
+    const ownedCount = await Cloth.countDocuments({ userEmail, ...storedPhoto, _id: { $in: uniqueIds } });
     if (ownedCount !== uniqueIds.length) {
       return NextResponse.json({ error: 'Seçilen kıyafetlere erişilemiyor.' }, { status: 403 });
     }
@@ -46,12 +47,14 @@ export async function GET() {
       .populate({
         path: 'clothIds',
         model: Cloth,
-        match: { userEmail: session.user.email },
-        select: '-userEmail',
+        match: { userEmail: session.user.email, ...storedPhoto },
+        select: '_id category colors season moods tags publicId',
       })
-      .sort({ createdAt: -1 });
+      .sort({ createdAt: -1 })
+      .lean<Array<{ clothIds: { publicId: string }[] }>>();
 
-    return NextResponse.json({ success: true, data: favs });
+    const data = favs.map(favorite => ({ ...favorite, clothIds: favorite.clothIds.map(presentPhoto) }));
+    return NextResponse.json({ success: true, data });
   } catch (error) {
     console.error('Favorites GET error:', error);
     return NextResponse.json({ error: 'Favoriler getirilemedi' }, { status: 500 });

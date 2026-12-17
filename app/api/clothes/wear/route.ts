@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { dayKey, outfitKey } from '@/lib/calendar';
+import { storedPhoto } from '@/lib/cloudinary';
 import { Cloth } from '@/models/Cloth';
 import { Wear } from '@/models/Wear';
 
@@ -19,7 +20,7 @@ export async function PATCH(request: Request) {
   const day = dayKey(now);
   const outfit = outfitKey(ids.map(id => id.toLowerCase()));
   const pieces = outfit.split(',');
-  const filter = { userEmail, _id: { $in: pieces } };
+  const filter = { userEmail, ...storedPhoto, _id: { $in: pieces } };
   const _id = createHash('sha256').update(JSON.stringify([userEmail, day, outfit])).digest('hex');
 
   const items = await mongoose.connection.transaction(async session => {

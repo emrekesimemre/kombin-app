@@ -23,7 +23,7 @@ export function useWardrobe(active: boolean, refreshFavorites: () => void) {
     const res = await fetch(`/api/clothes?id=${encodeURIComponent(id)}`, {
       method: 'DELETE', signal: AbortSignal.timeout(20_000),
     });
-    if (!res.ok) throw new Error('Kıyafet silinemedi. Lütfen tekrar dene.');
+    if (!res.ok) throw new Error((await res.json()).error || 'Kıyafet silinemedi. Lütfen tekrar dene.');
     updateItems(items => items.filter(item => item._id !== id));
     refreshFavorites();
     toast.success('Kıyafet silindi.');

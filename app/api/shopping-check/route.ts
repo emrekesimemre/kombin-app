@@ -1,3 +1,4 @@
+import { signAnalysis } from '@/lib/shoppingProof';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { connectDB } from '@/lib/mongodb';
@@ -11,7 +12,8 @@ export async function POST(request: Request) {
   if (!email) return Response.json({ error: 'Giriş yapmalısın.' }, { status: 401 });
   try {
     await connectDB();
-    const wardrobe = await loadWardrobe(email);
+    const photoIds = new Map<string, string>();
+    const wardrobe = await loadWardrobe(email, photoIds);
     if (wardrobe.length < 3) {
       return Response.json({ error: 'Uyumu kontrol etmek için önce dolabına en az 3 parça ekle.' }, { status: 400 });
     }
@@ -22,7 +24,9 @@ export async function POST(request: Request) {
     if (!key) return Response.json({ error: 'Fotoğraf analizi şu anda kullanılamıyor.' }, { status: 503 });
     await reserveUsage(email, 'shoppingCheck');
     const analysis = await analyzePhoto(key, image);
-    return Response.json({ success: true, data: await shoppingAdvice(key, analysis, wardrobe) });
+    const data = await shoppingAdvice(key, analysis, wardrobe, photoIds);
+    const proof = signAnalysis(email, body.imageBase64, analysis);
+    return Response.json({ success: true, data: { ...data, proof } });
   } catch (error) {
     if (error instanceof DailyLimitError) return error.response();
     return Response.json({ error: 'Ürün değerlendirilemedi. Lütfen daha sonra tekrar dene.' }, { status: 502 });

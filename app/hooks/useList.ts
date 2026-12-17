@@ -28,6 +28,25 @@ export function useList<T>(active: boolean, url: string, failure: string) {
     if (active && pending) void reload();
   }, [active, pending, reload]);
 
+  // Renew day-bucketed CDN links in long-running or resumed PWA sessions.
+  useEffect(() => {
+    if (!active) return;
+    let day = Math.floor(Date.now() / 86400000);
+    function renew() {
+      const today = Math.floor(Date.now() / 86400000);
+      if (!document.hidden && today !== day) {
+        day = today;
+        void reload();
+      }
+    }
+    const timer = window.setInterval(renew, 3600000);
+    document.addEventListener('visibilitychange', renew);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', renew);
+    };
+  }, [active, reload]);
+
   return {
     reload,
     initial: snapshot.revision === -1,

@@ -1,3 +1,6 @@
+import mongoose from 'mongoose';
+import { destroyPhoto, presentPhoto, storageReady, storedPhoto } from '@/lib/cloudinary';
+import { storeCloth } from '@/lib/storeCloth';
 import { DailyLimitError, reserveUsage } from '@/lib/usage';
 import { NextResponse } from "next/server";
 import { connectDB } from "@/lib/mongodb";
@@ -18,12 +21,10 @@ export async function GET() {
       return NextResponse.json({ error: "Giriş yapmalısın" }, { status: 401 });
 
     await connectDB();
-    // SADECE BU E-POSTAYA AİT KIYAFETLERİ GETİR:
-    const clothes = await Cloth.find({ userEmail: session.user.email }).sort({
-      createdAt: -1,
-    });
-
-    return NextResponse.json({ success: true, data: clothes });
+    const clothes = await Cloth.find({ userEmail: session.user.email, ...storedPhoto })
+      .select('_id publicId category colors season moods tags wearCount lastWornAt createdAt')
+      .sort({ createdAt: -1 }).lean<Array<{ publicId: string }>>();
+    return NextResponse.json({ success: true, data: clothes.map(presentPhoto) });
   } catch (error) {
     console.error("Clothes GET error:", error);
     return NextResponse.json(
@@ -42,11 +43,14 @@ export async function POST(req: Request) {
 
     const body = await req.json().catch(() => null);
     const imageBase64 = body?.imageBase64;
-    const image = parsePhoto(imageBase64, Infinity);
+    const image = parsePhoto(imageBase64);
     if (!image) {
       return NextResponse.json({ error: 'Geçerli bir kıyafet fotoğrafı seçmelisin.' }, { status: 400 });
     }
 
+    if (!storageReady()) {
+      return NextResponse.json({ error: 'Fotoğraf depolama şu anda kullanılamıyor.' }, { status: 503 });
+    }
     const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (!apiKey) {
       return NextResponse.json({ error: 'Fotoğraf analizi şu anda kullanılamıyor.' }, { status: 503 });
@@ -58,6 +62,7 @@ export async function POST(req: Request) {
     try {
       analysis = await analyzePhoto(apiKey, image);
     } catch (error) {
+      if (error instanceof DailyLimitError) throw error;
       const info = geminiErrorInfo(error, apiKey, image[2]);
       console.error('[clothes:POST] Gemini error:', JSON.stringify(info, null, 2));
       if (info.status === 429) {
@@ -70,16 +75,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const newCloth = await Cloth.create({
-      userEmail: session.user.email,
-      imageUrl: imageBase64,
-      category: analysis.category,
-      colors: analysis.colors,
-      season: analysis.season,
-      moods: analysis.moods,
-      tags: analysis.tags,
-    });
-
+    const newCloth = await storeCloth(session.user.email, imageBase64, analysis);
     return NextResponse.json({ success: true, data: newCloth });
   } catch (error) {
     if (error instanceof DailyLimitError) return error.response();
@@ -92,6 +88,7 @@ export async function POST(req: Request) {
 }
 
 export async function DELETE(req: Request) {
+  let photoDeleted = false;
   try {
     const session = await getServerSession(authOptions);
     if (!session?.user?.email)
@@ -106,20 +103,30 @@ export async function DELETE(req: Request) {
 
     await connectDB();
     const userEmail = session.user.email;
-    const deleted = await Cloth.findOneAndDelete({ _id: id, userEmail }).select("_id");
-    if (!deleted) {
+    const owned = await Cloth.findOne({ _id: id, userEmail }).select('publicId');
+    if (!owned) {
       return NextResponse.json({ error: "Kıyafet bulunamadı" }, { status: 404 });
     }
-
-    await Favorite.updateMany(
-      { userEmail, clothIds: deleted._id },
-      { $pull: { clothIds: deleted._id } },
-    );
+    if (owned.publicId) {
+      try {
+        await destroyPhoto(owned.publicId);
+        photoDeleted = true;
+      } catch {
+        return NextResponse.json({ error: 'Fotoğraf silinemedi. Kayıt korundu, lütfen tekrar dene.' }, { status: 502 });
+      }
+    }
+    await mongoose.connection.transaction(async session => {
+      await Cloth.deleteOne({ _id: id, userEmail }, { session });
+      await Favorite.updateMany({ userEmail, clothIds: owned._id },
+        { $pull: { clothIds: owned._id } }, { session });
+    });
 
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error("Clothes DELETE error:", error);
-    return NextResponse.json({ error: "Silinemedi" }, { status: 500 });
+    return NextResponse.json({ error: photoDeleted
+      ? 'Fotoğraf silindi ancak kayıt silinemedi. Lütfen tekrar dene.'
+      : 'Kıyafet silinemedi. Lütfen tekrar dene.' }, { status: 500 });
   }
 }
 

@@ -6,6 +6,7 @@ export type GenerateMode = 'ai' | 'manual';
 export type ClothItem = {
   _id: string;
   imageUrl: string;
+  detailUrl?: string;
   wearCount?: number;
   lastWornAt?: string;
   category: string;

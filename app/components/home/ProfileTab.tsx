@@ -24,7 +24,7 @@ export default function ProfileTab({ name, email, wardrobe, activity }: {
 
   async function deleteAccount() {
     const response = await fetch('/api/user', { method: 'DELETE', signal: AbortSignal.timeout(30000) });
-    if (!response.ok) throw new Error('Hesabın silinemedi. Lütfen tekrar dene.');
+    if (!response.ok) throw new Error((await response.json()).error || 'Hesabın silinemedi. Lütfen tekrar dene.');
     await signOut({ callbackUrl: '/login' });
   }
 

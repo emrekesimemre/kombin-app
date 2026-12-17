@@ -17,7 +17,7 @@ function priority({ category }: ClothItem) {
   return key ? { top: 1, outerwear: 2, bottom: 3, shoes: 4, accessory: 5 }[key] : 6;
 }
 
-function loadImage({ imageUrl }: ClothItem) {
+function loadImage({ imageUrl, detailUrl }: ClothItem) {
   return new Promise<HTMLImageElement | null>(resolve => {
     const image = new Image();
     const timeout = window.setTimeout(() => finish(null), 15000);
@@ -29,7 +29,7 @@ function loadImage({ imageUrl }: ClothItem) {
     image.crossOrigin = 'anonymous';
     image.onload = () => finish(image.naturalWidth && image.naturalHeight ? image : null);
     image.onerror = () => finish(null);
-    image.src = imageUrl;
+    image.src = detailUrl || imageUrl;
   });
 }
 

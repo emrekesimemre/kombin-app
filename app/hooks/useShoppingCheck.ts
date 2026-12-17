@@ -1,14 +1,15 @@
+import { selectedFile, type Crop, type PhotoDraft } from '../components/imageCrop';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'react-toastify';
 import type { ShoppingResult } from '@/lib/shopping';
 import type { ClothItem } from '../components/home/types';
 import { compressPhoto } from './useUploadQueue';
 
-type Checked = ShoppingResult & { imageUrl: string };
+type Checked = ShoppingResult & { imageUrl: string; proof: string };
 
 export function useShoppingCheck(onAdded: (item: ClothItem) => void) {
   const [active, setActive] = useState(false);
-  const [file, setFile] = useState<File>();
+  const [file, setFile] = useState<PhotoDraft>();
   const [result, setResult] = useState<Checked>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -18,8 +19,14 @@ export function useShoppingCheck(onAdded: (item: ClothItem) => void) {
   function select(photo?: File) {
     if (running.current) return;
     setError('');
-    setFile(photo);
+    setFile(photo ? { original: photo } : undefined);
     setResult(undefined);
+  }
+
+  function setCrop(crop?: Crop) {
+    if (running.current || !file || result) return;
+    setFile({ ...file, crop });
+    setError('');
   }
 
   async function submit() {
@@ -29,11 +36,11 @@ export function useShoppingCheck(onAdded: (item: ClothItem) => void) {
     setBusy(true);
     setError('');
     try {
-      const imageUrl = result?.imageUrl ?? await compressPhoto(file, controller.signal);
+      const imageUrl = result?.imageUrl ?? await compressPhoto(selectedFile(file), controller.signal);
       const response = await fetch(result ? '/api/clothes/save-analyzed' : '/api/shopping-check', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(50000)]),
-        body: JSON.stringify(result ? { imageUrl, analysis: result.analysis } : { imageBase64: imageUrl }),
+        body: JSON.stringify(result ? { imageUrl, analysis: result.analysis, proof: result.proof } : { imageBase64: imageUrl }),
       });
       const body = await response.json();
       if (controller.signal.aborted) return;
@@ -57,5 +64,5 @@ export function useShoppingCheck(onAdded: (item: ClothItem) => void) {
     }
   }
 
-  return { active, setActive, file, select, result, busy, error, submit };
+  return { active, setActive, file, select, setCrop, result, busy, error, submit };
 }

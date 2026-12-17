@@ -345,3 +345,50 @@ h1 em { color: var(--bronze); }
 .similar-strip { margin-top: 14px; display: flex; overflow-x: auto; gap: 10px; }
 .similar-card { flex: 0 0 26%; isolation: isolate; background: var(--studio); border-radius: 12px; overflow: hidden; }
 .similar-card img { aspect-ratio: 3/4; background: transparent; mix-blend-mode: multiply; }
+
+.studio-preview { position: relative; }
+.crop-open, .crop-mark {
+  position: absolute; top: 10px; display: flex; align-items: center; gap: 6px;
+  border-radius: 24px; padding: 0 14px; font-weight: 600; font-size: 13px;
+}
+.crop-open { right: 10px; min-height: 42px; background: var(--stone); color: var(--ink); box-shadow: 0 2px 12px #14141326; }
+.crop-mark { left: 10px; min-height: 30px; background: var(--ink); color: var(--stone); font-size: 12px; }
+.photo-queue button.tip { min-height: 44px; gap: 5px; font-weight: 600; }
+.photo-queue button.tip span { color: var(--muted); font-weight: 400; margin-right: 4px; }
+
+html:has(.crop-dialog[open]) { overflow: hidden; overscroll-behavior: none; }
+.action-dialog.crop-dialog {
+  position: fixed; inset: 0; width: min(580px, 100%); max-width: 100%;
+  max-height: 100dvh; background: var(--stone); overscroll-behavior: none; overflow-y: auto;
+}
+.crop-editor {
+  display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr);
+  padding: max(16px, env(safe-area-inset-top)) var(--gutter) max(16px, var(--safe));
+}
+.crop-stage {
+  container-type: size; display: grid; place-items: center; grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  padding: 16px;
+  height: clamp(200px, 100dvh - 330px, 560px); margin-inline: calc(-1 * var(--gutter));
+  background: var(--ink); overflow: hidden; touch-action: none; user-select: none; -webkit-touch-callout: none;
+}
+.crop-photo { position: relative; }
+.crop-photo img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; pointer-events: none; image-orientation: from-image; }
+.crop-selection {
+  position: absolute; touch-action: none; box-shadow: 0 0 0 100vmax rgb(20 20 19 / 60%), inset 0 0 0 1.5px var(--stone);
+  background: linear-gradient(to right, transparent calc(100% - 1px), #ffffff85 0) 0 0 / calc(100% / 3) 100%,
+              linear-gradient(to bottom, transparent calc(100% - 1px), #ffffff85 0) 0 0 / 100% calc(100% / 3);
+}
+.crop-selection button { position: absolute; width: 44px; height: 44px; touch-action: none; }
+.crop-selection [data-handle=move] { inset: 0; width: 100%; height: 100%; cursor: move; }
+.crop-selection button:not([data-handle=move])::after {
+  content: ''; position: absolute; inset: 13px; border: 2px solid var(--stone); border-radius: 50%;
+  background: var(--bronze); box-shadow: 0 1px 6px #14141366;
+}
+.crop-selection [data-handle=nw] { left: -22px; top: -22px; cursor: nwse-resize; }
+.crop-selection [data-handle=ne] { right: -22px; top: -22px; cursor: nesw-resize; }
+.crop-selection [data-handle=sw] { left: -22px; bottom: -22px; cursor: nesw-resize; }
+.crop-selection [data-handle=se] { right: -22px; bottom: -22px; cursor: nwse-resize; }
+.crop-actions button { flex: 1; padding-inline: 6px; }
+@media (max-width: 580px) {
+  .action-dialog.crop-dialog { border: 0; border-radius: 0; }
+}

@@ -2,7 +2,7 @@ import { Schema, model, models } from 'mongoose';
 
 const ClothSchema = new Schema({
   userEmail: { type: String, required: true }, // <-- Kıyafeti kim eklediyse onun e-postası
-  imageUrl: String,
+  publicId: { type: String, required: true },
   category: String,
   description: String,
   colors: [String],

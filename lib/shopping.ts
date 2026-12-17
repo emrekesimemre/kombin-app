@@ -1,3 +1,5 @@
+import { deliveryUrl } from './cloudinary';
+import { DailyLimitError } from './usage';
 import { Type, type Schema } from '@google/genai';
 import { isCategory } from './categories';
 import { generateJson, stringList } from './gemini';
@@ -98,10 +100,6 @@ const adviceSchema: Schema = {
   },
 };
 
-function preview({ _id, category }: WardrobeItem) {
-  return { _id, category, imageUrl: `/api/shopping-check/preview?id=${_id}` };
-}
-
 function suitableComment(value: string, evaluation: Evaluation) {
   const text = value.toLocaleLowerCase('tr-TR').replace(/\s+/g, ' ');
   const { candidate, verdict } = evaluation;
@@ -112,7 +110,12 @@ function suitableComment(value: string, evaluation: Evaluation) {
   return !neutral || !/sade|temel|nötr|baz renk|basic/.test(text);
 }
 
-export async function shoppingAdvice(apiKey: string, analysis: Analysis, wardrobe: WardrobeItem[]) {
+export async function shoppingAdvice(apiKey: string, analysis: Analysis, wardrobe: WardrobeItem[], photoIds: Map<string, string>) {
+  function preview({ _id, category }: WardrobeItem) {
+    const publicId = photoIds.get(_id);
+    if (!publicId) throw new Error('Missing wardrobe photo');
+    return { _id, category, imageUrl: deliveryUrl(publicId, 400) };
+  }
   const evaluation = evaluateShopping(analysis, wardrobe);
   const { candidate, score, verdict, similar, matched } = evaluation;
   let advice: Record<string, unknown> = {};
@@ -133,7 +136,8 @@ bir veya iki farklı _id içeren en fazla üç dizi ver. Her kategoriden tek par
 Mümkünse üst giyimi alt giyimle, alt giyimi üst giyimle tamamla.
 Elbise ve tulumu yalnızca dış giyim, ayakkabı ve aksesuarla tamamla.
 ${JSON.stringify({ candidate, wardrobeCount: wardrobe.length, similarCount: similar.length, matched })}` }], adviceSchema);
-  } catch {
+  } catch (error) {
+    if (error instanceof DailyLimitError) throw error;
     // The first analysis is sufficient to return a usable result without a retry.
   }
   const fallback = verdict === 'al' ? 'Bu parçayı dolabındaki pek çok ürünle birlikte kullanabilirsin.'
