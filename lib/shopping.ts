@@ -137,7 +137,7 @@ Gerekirse alternativeTip alanında tek cümlelik Türkçe alternatif öner.
 Her kombine aday otomatik eklenecek. sampleOutfits için yalnızca aşağıdaki uyumlu listeden
 bir veya iki farklı _id içeren en fazla üç dizi ver. Her kategoriden tek parça kullan.
 Mümkünse üst giyimi alt giyimle, alt giyimi üst giyimle tamamla.
-Elbise ve tulumu yalnızca dış giyim, ayakkabı ve aksesuarla tamamla.
+Elbise ve tulumu yalnızca dış giyim, ayakkabı, aksesuar ve şal/eşarpla tamamla.
 ${JSON.stringify({ candidate, wardrobeCount: wardrobe.length, similarCount: similar.length, matched })}` }], adviceSchema);
   } catch (error) {
     if (error instanceof DailyLimitError) throw error;

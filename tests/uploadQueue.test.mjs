@@ -205,3 +205,65 @@ test('daily limit failure marks retryable=false, halts remaining idle items, and
   items = removeQueueEntry(items, 'q-2');
   assert.deepEqual(items.map(i => i.id), ['q-1', 'q-3']);
 });
+
+test('upstream 429 marks retryable=true, halts remaining idle items with short message, and allows retry', async () => {
+  const upstream429 = classifyUploadFailure(429, {
+    error: 'Analiz kotası şu an dolu, biraz sonra tekrar dene.',
+  });
+  assert.equal(upstream429.limit, true);
+  assert.equal(upstream429.retryable, true);
+  assert.equal(upstream429.errorMessage, 'Analiz kotası şu an dolu, biraz sonra tekrar dene.');
+
+  const fallback429 = classifyUploadFailure(429, null);
+  assert.equal(fallback429.limit, true);
+  assert.equal(fallback429.retryable, true);
+  assert.equal(fallback429.errorMessage, 'Analiz kotası şu an dolu, biraz sonra tekrar dene.');
+
+  let seq = 0;
+  let items = createQueueItems(
+    [makeFile('1.jpg'), makeFile('2.jpg'), makeFile('3.jpg')],
+    () => `u-${++seq}`,
+  );
+  const calls = [];
+
+  const firstRun = await runUploadBatch({
+    initialItems: items,
+    targetIds: items.map(i => i.id),
+    signal: new AbortController().signal,
+    wait: async () => {},
+    onUpdate: updater => { items = updater(items); },
+    onAdded: () => {},
+    uploadOne: async file => {
+      calls.push(file.name);
+      if (file.name === '1.jpg') return { ok: true, item: makeCloth('c1') };
+      return { ok: false, ...upstream429 };
+    },
+  });
+
+  assert.equal(firstRun.limitHit, true);
+  assert.deepEqual(calls, ['1.jpg', '2.jpg']);
+  assert.deepEqual(items.map(i => i.status), ['success', 'error', 'error']);
+  assert.equal(items[1].retryable, true);
+  assert.equal(items[1].errorMessage, 'Analiz kotası şu an dolu, biraz sonra tekrar dene.');
+  assert.equal(items[2].retryable, true);
+  assert.equal(items[2].errorMessage, 'Analiz kotası dolu olduğu için gönderilmedi.');
+  assert.equal(getQueueSummary(items).retryableErrorCount, 2);
+
+  // Retrying later re-sends both the 429-failed item and the halted remaining item.
+  const retryCalls = [];
+  await runUploadBatch({
+    initialItems: items,
+    targetIds: items.filter(i => i.status === 'error' && i.retryable).map(i => i.id),
+    signal: new AbortController().signal,
+    wait: async () => {},
+    onUpdate: updater => { items = updater(items); },
+    onAdded: () => {},
+    uploadOne: async file => {
+      retryCalls.push(file.name);
+      return { ok: true, item: makeCloth(`retried-${file.name}`) };
+    },
+  });
+
+  assert.deepEqual(retryCalls, ['2.jpg', '3.jpg']);
+  assert.deepEqual(items.map(i => i.status), ['success', 'success', 'success']);
+});

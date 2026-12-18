@@ -106,6 +106,28 @@ export default function ProfileTab({
           ) : <p className="muted">İlk giyim kaydından sonra burada göreceksin.</p>}
         </div>}
       <div className="panel flow">
+        <div className="preference-row">
+          <div className="preference-copy">
+            <strong id="headscarf-pref-label">Kombinlerde şal / eşarp öner</strong>
+            <p className="muted" id="headscarf-pref-desc">
+              Açıkken kombin önerilerine renk uyumlu bir şal veya eşarp da eklenir.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            className="toggle-switch"
+            aria-checked={Boolean(activity.stats?.includeHeadscarf)}
+            aria-labelledby="headscarf-pref-label"
+            aria-describedby="headscarf-pref-desc"
+            disabled={!activity.stats || activity.savingHeadscarf}
+            onClick={() => activity.updateIncludeHeadscarf(!activity.stats?.includeHeadscarf)}
+          >
+            <span className="toggle-thumb" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+      <div className="panel flow">
         <h2><ShieldCheck size={22} />Verilerin ve gizlilik</h2>
         <p className="muted">Fotoğrafların, favorilerin ve giyim geçmişin hesabında saklanır. Fotoğraflar ekleme sırasında analiz için Gemini’ye gönderilir. Kombin önerilerinde parça bilgileri ve varsa hava durumu kullanılır.</p>
         <Link href="/gizlilik" className="privacy-link">Gizlilik, KVKK ve Kullanım Koşulları</Link>

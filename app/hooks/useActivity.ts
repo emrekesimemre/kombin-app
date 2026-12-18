@@ -1,10 +1,16 @@
 import { useReload } from './useReload';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'react-toastify';
 import { dayKey, outfitKey } from '@/lib/calendar';
 import type { useWardrobe } from './useWardrobe';
 
-type Stats = { day: string; favorites: number; month: number; worn: string[] };
+type Stats = {
+  day: string;
+  favorites: number;
+  month: number;
+  worn: string[];
+  includeHeadscarf?: boolean;
+};
 
 export function useActivity(applyWear: ReturnType<typeof useWardrobe>['applyWear'], profile: boolean) {
   const [now, setNow] = useState(() => new Date());
@@ -13,6 +19,7 @@ export function useActivity(applyWear: ReturnType<typeof useWardrobe>['applyWear
   const [error, setError] = useState(false);
   const [revision, setRevision] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [savingHeadscarf, setSavingHeadscarf] = useState(false);
 
   useEffect(() => {
     const tick = () => setNow(new Date());
@@ -43,7 +50,14 @@ export function useActivity(applyWear: ReturnType<typeof useWardrobe>['applyWear
 
   useEffect(() => {
     void reload();
-  }, [day, revision, profile, reload]);
+  }, [day, revision, reload]);
+
+  const wasProfile = useRef(profile);
+  useEffect(() => {
+    const entered = profile && !wasProfile.current;
+    wasProfile.current = profile;
+    if (entered) void reload();
+  }, [profile, reload]);
 
   function retry() {
     setError(false);
@@ -74,7 +88,41 @@ export function useActivity(applyWear: ReturnType<typeof useWardrobe>['applyWear
     }
   }
 
-  return { reload, now, day, stats: stats?.day === day ? stats : undefined, error, retry, saving, wear };
+  async function updateIncludeHeadscarf(includeHeadscarf: boolean) {
+    if (savingHeadscarf) return;
+    const previousValue = stats?.includeHeadscarf;
+    setSavingHeadscarf(true);
+    setStats(previous => (previous ? { ...previous, includeHeadscarf } : previous));
+    try {
+      const response = await fetch('/api/user', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ includeHeadscarf }),
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      setStats(previous => (previous ? { ...previous, includeHeadscarf: Boolean(data.includeHeadscarf) } : previous));
+    } catch {
+      setStats(previous => (previous ? { ...previous, includeHeadscarf: previousValue } : previous));
+      toast.error('Tercih kaydedilemedi. Lütfen tekrar dene.');
+    } finally {
+      setSavingHeadscarf(false);
+    }
+  }
+
+  return {
+    reload,
+    now,
+    day,
+    stats: stats?.day === day ? stats : undefined,
+    error,
+    retry,
+    saving,
+    savingHeadscarf,
+    wear,
+    updateIncludeHeadscarf,
+  };
 }
 
 export type Activity = ReturnType<typeof useActivity>;

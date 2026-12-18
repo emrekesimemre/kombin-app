@@ -56,14 +56,23 @@ export function classifyUploadFailure(
   status: number,
   body: { code?: unknown; error?: unknown } | null | undefined,
 ): { errorMessage: string; retryable: boolean; limit: boolean } {
-  const limit = body?.code === 'DAILY_LIMIT';
-  if (limit) {
+  if (body?.code === 'DAILY_LIMIT') {
     return {
       errorMessage: sanitizeUploadError(
         body?.error,
         'Günlük fotoğraf analizi sınırına ulaştın. Daha sonra tekrar deneyebilirsin.',
       ),
       retryable: false,
+      limit: true,
+    };
+  }
+  if (status === 429) {
+    return {
+      errorMessage: sanitizeUploadError(
+        body?.error,
+        'Analiz kotası şu an dolu, biraz sonra tekrar dene.',
+      ),
+      retryable: true,
       limit: true,
     };
   }
@@ -237,14 +246,17 @@ export async function runUploadBatch({
         const remainingSet = new Set(eligibleIds.slice(index + 1));
         if (remainingSet.size > 0) {
           failed += remainingSet.size;
+          const remainingMessage = outcome.retryable
+            ? 'Analiz kotası dolu olduğu için gönderilmedi.'
+            : 'Günlük limit nedeniyle gönderilmedi.';
           commit(list =>
             list.map(entry =>
               remainingSet.has(entry.id) && entry.status === 'idle'
                 ? {
                     ...entry,
                     status: 'error',
-                    errorMessage: 'Günlük limit nedeniyle gönderilmedi.',
-                    retryable: false,
+                    errorMessage: remainingMessage,
+                    retryable: outcome.retryable,
                   }
                 : entry,
             ),

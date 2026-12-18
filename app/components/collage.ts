@@ -1,5 +1,5 @@
 import { dayKey } from '@/lib/calendar';
-import { normalizeCategory } from '@/lib/categories';
+import { sortOutfitPieces } from '@/lib/categories';
 import type { ClothItem } from './home/types';
 
 export const formats = { 'Story 9:16': 1920, 'Gönderi 4:5': 1350 };
@@ -10,12 +10,6 @@ export const themes = {
 
 export type Selection = { pieces: ClothItem[]; title: string };
 export type Options = { format: keyof typeof formats; theme: keyof typeof themes; fit: 'contain' | 'cover' };
-
-function priority({ category }: ClothItem) {
-  if (/dress|elbise/i.test(category)) return 0;
-  const key = normalizeCategory(category);
-  return key ? { top: 1, outerwear: 2, bottom: 3, shoes: 4, accessory: 5 }[key] : 6;
-}
 
 function loadImage({ imageUrl, detailUrl }: ClothItem) {
   return new Promise<HTMLImageElement | null>(resolve => {
@@ -140,7 +134,7 @@ export async function renderCollage(canvas: HTMLCanvasElement, { pieces, title, 
   const titleSize = canvas.height === 1920 ? 96 : 82;
   const titleFont = `italic ${titleSize}px ${serif}`;
   const [loaded] = await Promise.all([
-    Promise.all([...pieces].sort((a, b) => priority(a) - priority(b)).map(loadImage)),
+    Promise.all(sortOutfitPieces(pieces).map(loadImage)),
     document.fonts.load(headerFont, header),
     document.fonts.load(signatureFont, signature),
     document.fonts.load(titleFont, title || signature),

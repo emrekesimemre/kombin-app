@@ -120,6 +120,7 @@ input:focus, .category-select button:focus { outline: 1px solid var(--bronze); o
 .weather { justify-content: space-between; padding: 16px; font-size: 12px; }
 .weather span { gap: 5px; }
 .pieces { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; }
+.pieces.grid-two { grid-template-columns: repeat(2,minmax(0,1fr)); }
 .pieces.small { grid-template-columns: repeat(4,minmax(0,1fr)); }
 .pieces figure, .pieces > button { position: relative; }
 .cloth-image { display: block; width: 100%; background: var(--studio); object-fit: contain; object-position: center; }
@@ -287,6 +288,23 @@ h1 em { color: var(--bronze); }
 .most-worn-list li + li { border-top: var(--edge); padding-top: 8px; }
 .most-worn-row { width: 100%; text-align: left; padding: 6px; border-radius: 12px; }
 .most-worn-row .cloth-image { width: 54px; height: 70px; flex-shrink: 0; border-radius: 10px; padding: 4px; }
+.preference-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.preference-copy { min-width: 0; flex: 1; display: grid; gap: 4px; }
+.preference-copy strong { font-size: 14px; font-weight: 600; color: var(--ink); }
+.toggle-switch {
+  flex-shrink: 0; position: relative; width: 46px; height: 28px; padding: 3px;
+  border-radius: 999px; border: 1px solid #d8d5cf; background: var(--studio);
+  display: flex; align-items: center; transition: background .18s, border-color .18s, opacity .18s;
+}
+.toggle-switch[aria-checked=true] { background: var(--bronze); border-color: var(--bronze); }
+.toggle-thumb {
+  width: 20px; height: 20px; border-radius: 50%; background: var(--paper);
+  box-shadow: 0 1px 4px rgba(20, 20, 19, .22); transition: transform .18s;
+}
+.toggle-switch[aria-checked=true] .toggle-thumb { transform: translateX(18px); }
+@media (prefers-reduced-motion: reduce) {
+  .toggle-switch, .toggle-thumb { transition: none; }
+}
 .onboarding-card h2 { margin-top: 8px; }
 .onboarding-card .muted { margin-top: 6px; }
 .onboarding-progress { display: flex; align-items: center; gap: 10px; }

@@ -2,7 +2,7 @@ import { CollageButton } from '../CollageExportModal';
 import { WearButton } from './WearButton';
 import type { Activity } from '@/app/hooks/useActivity';
 import { Heart } from 'lucide-react';
-import { categoryName } from '@/lib/categories';
+import { categoryName, sortOutfitPieces } from '@/lib/categories';
 import { ClothImage } from './ClothImage';
 import type { ClothItem, OutfitResult } from './types';
 
@@ -14,11 +14,11 @@ export function OutfitCard({ mood, outfitResult, clothes, onSaveFavorite, activi
   activity: Activity;
   isSaving: boolean;
 }) {
-  const pieces = outfitResult.outfit.flatMap(item => clothes.find(piece => piece._id === item._id) ?? []);
+  const pieces = sortOutfitPieces(outfitResult.outfit.flatMap(item => clothes.find(piece => piece._id === item._id) ?? []));
   return (
     <article className="panel flow">
       <p>{outfitResult.explanation}</p>
-      <div className="pieces">
+      <div className={pieces.length === 4 ? 'pieces grid-two' : 'pieces'}>
         {pieces.map(cloth => {
           const label = categoryName(cloth.category);
           return (

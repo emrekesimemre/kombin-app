@@ -1,6 +1,7 @@
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { dayKey } from '@/lib/calendar';
+import { connectDB } from '@/lib/mongodb';
 import { DailyLimitError } from '@/lib/usage';
 import { generateOutfit } from '@/lib/outfit';
 import { User } from '@/models/User';
@@ -8,6 +9,7 @@ import { User } from '@/models/User';
 export async function POST(request: Request) {
   const email = (await getServerSession(authOptions))?.user?.email;
   if (!email) return Response.json({}, { status: 401 });
+  await connectDB();
   const body = await request.json().catch(() => null);
   const refresh = body?.refresh === true;
   const day = dayKey();

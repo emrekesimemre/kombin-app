@@ -1,0 +1,384 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
+import { posix } from 'node:path';
+import ts from 'typescript';
+
+const requirePackage = createRequire(import.meta.url);
+
+function fixture(mocks = {}) {
+  const modules = new Map(Object.entries(mocks));
+  function load(name) {
+    if (modules.has(name)) return modules.get(name);
+    if (!name.startsWith('@/')) return requirePackage(name);
+    const src = readFileSync(new URL('../' + name.slice(2) + '.ts', import.meta.url), 'utf8');
+    const js = ts.transpile(src, { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true });
+    const exports = {};
+    modules.set(name, exports);
+    const resolve = path => load(path.startsWith('.') ? posix.join(posix.dirname(name), path) : path);
+    new Function('require', 'exports', js)(resolve, exports);
+    return exports;
+  }
+  return load;
+}
+
+const email = 'test@example.invalid';
+
+function makePiece(id, category, extra = {}) {
+  return {
+    _id: id,
+    category,
+    colors: ['siyah'],
+    season: ['yaz', 'ilkbahar'],
+    moods: ['günlük'],
+    tags: [],
+    publicId: `wardrobe/${id}`,
+    ...extra,
+  };
+}
+
+test('normalizeCategory recognizes headscarf aliases and avoids sandalet/salopet false positives', () => {
+  const { normalizeCategory, isCategory, categoryName } = fixture()('@/lib/categories');
+
+  assert.equal(isCategory('headscarf'), true);
+  assert.equal(categoryName('headscarf'), 'Şal / Eşarp');
+
+  for (const input of [
+    'headscarf',
+    'hijab',
+    'başörtü',
+    'Başörtüsü',
+    'basortu',
+    'şal',
+    'İpek Şal',
+    'eşarp',
+    'esarp',
+    'yazma',
+    'tülbent',
+  ]) {
+    assert.equal(normalizeCategory(input), 'headscarf', `expected headscarf for "${input}"`);
+  }
+
+  for (const nonMatch of ['sandalet', 'salopet', 'salata']) {
+    assert.equal(normalizeCategory(nonMatch), undefined, `expected no match for "${nonMatch}"`);
+  }
+
+  assert.equal(normalizeCategory('şalvar'), 'bottom');
+  assert.equal(normalizeCategory('şalvar pantolon'), 'bottom');
+});
+
+test('cleanAnalysis accepts headscarf category and rejects unknown categories', () => {
+  const { cleanAnalysis } = fixture()('@/lib/photo');
+  const valid = cleanAnalysis({
+    category: 'headscarf',
+    colors: ['ekru'],
+    season: ['dört mevsim'],
+    moods: ['günlük'],
+    tags: ['şal', 'pamuk'],
+  });
+  assert.deepEqual(valid, {
+    category: 'headscarf',
+    colors: ['ekru'],
+    season: ['dört mevsim'],
+    moods: ['günlük'],
+    tags: ['şal', 'pamuk'],
+  });
+  assert.equal(cleanAnalysis({
+    category: 'scarf',
+    colors: ['ekru'],
+    season: ['yaz'],
+    moods: ['günlük'],
+    tags: ['şal'],
+  }), null);
+});
+
+test('compatible pairs elbise/tulum with headscarf and pickFallbackOutfit reserves separate headscarf slot', () => {
+  const { compatible, pickFallbackOutfit } = fixture({
+    '@/models/Cloth': { Cloth: {} },
+    '@/models/User': { User: {} },
+  })('@/lib/outfit');
+
+  const top = makePiece('top-1', 'top');
+  const bottom = makePiece('bottom-1', 'bottom');
+  const shoes = makePiece('shoes-1', 'shoes');
+  const outerwear = makePiece('outer-1', 'outerwear');
+  const scarf = makePiece('scarf-1', 'headscarf', { tags: ['şal'] });
+  const dress = makePiece('dress-1', 'top', { tags: ['elbise'] });
+
+  assert.equal(compatible([dress, scarf]), true);
+  assert.equal(compatible([dress, shoes, scarf]), true);
+  assert.equal(compatible([scarf, dress]), true);
+
+  // includeHeadscarf: false -> headscarf is NOT automatically added
+  const withoutScarf = pickFallbackOutfit([top, bottom, shoes, outerwear, scarf], undefined, { includeHeadscarf: false });
+  assert.deepEqual(withoutScarf.map(item => item._id), ['top-1', 'bottom-1', 'shoes-1']);
+
+  // includeHeadscarf: true -> headscarf is added beyond the 3-piece base cap
+  const normalWithScarf = pickFallbackOutfit([top, bottom, shoes, outerwear, scarf], undefined, { includeHeadscarf: true });
+  assert.deepEqual(normalWithScarf.map(item => item._id), ['top-1', 'bottom-1', 'shoes-1', 'scarf-1']);
+
+  const dressWithScarf = pickFallbackOutfit([dress, shoes, scarf], dress, { includeHeadscarf: true });
+  assert.deepEqual(dressWithScarf.map(item => item._id), ['dress-1', 'shoes-1', 'scarf-1']);
+
+  // Even when a dress + shoes + outerwear already reaches 3 items, headscarf is still included
+  const dressFullWithScarf = pickFallbackOutfit([dress, shoes, outerwear, scarf], dress, { includeHeadscarf: true });
+  assert.deepEqual(dressFullWithScarf.map(item => item._id), ['dress-1', 'shoes-1', 'outer-1', 'scarf-1']);
+
+  // Anchoring on a headscarf still includes top, bottom, and shoes (4 pieces total)
+  const anchoredScarfWithShoes = pickFallbackOutfit([top, bottom, shoes, outerwear, scarf], scarf);
+  assert.deepEqual(anchoredScarfWithShoes.map(item => item._id), ['scarf-1', 'top-1', 'bottom-1', 'shoes-1']);
+});
+
+test('generateOutfit respects includeHeadscarf preference and allows headscarf anchor', async () => {
+  const prevKey = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = 'mock-key';
+  try {
+    let includeHeadscarf = false;
+    const prompts = [];
+    const wardrobe = [
+      makePiece('top-1', 'top'),
+      makePiece('bottom-1', 'bottom'),
+      makePiece('shoes-1', 'shoes'),
+      makePiece('scarf-1', 'headscarf', { tags: ['şal'] }),
+    ];
+
+    let modelReply = { selectedIds: ['top-1', 'bottom-1', 'shoes-1'], explanation: 'Şık bir seçim.' };
+
+    const load = fixture({
+      '@/models/Cloth': {
+        Cloth: {
+          find: () => ({
+            select() { return this; },
+            sort() { return this; },
+            lean: async () => wardrobe,
+          }),
+        },
+      },
+      '@/models/User': {
+        User: {
+          findOne: () => ({
+            select: () => ({
+              lean: async () => ({ includeHeadscarf }),
+            }),
+          }),
+          updateOne: async () => ({ matchedCount: 1 }),
+        },
+      },
+      '@/models/GeminiUsage': { GeminiUsage: { updateOne: async () => ({ matchedCount: 1 }) } },
+      '@google/genai': {
+        Type: { OBJECT: 'OBJECT', STRING: 'STRING', ARRAY: 'ARRAY' },
+        GoogleGenAI: class {
+          models = {
+            generateContent: async ({ contents }) => {
+              prompts.push(contents[0].text);
+              return { text: JSON.stringify(modelReply) };
+            },
+          };
+        },
+      },
+    });
+
+    const { generateOutfit } = load('@/lib/outfit');
+
+    // 1) includeHeadscarf=false: headscarf excluded from Gemini prompt candidates
+    await generateOutfit(email, 'Günlük', undefined, { usage: 'automatic' });
+    assert.doesNotMatch(prompts[0], /scarf-1/);
+
+    // 2) includeHeadscarf=false with headscarf anchorClothId: headscarf allowed as anchor, sorted consistently
+    modelReply = { selectedIds: ['scarf-1', 'top-1', 'bottom-1'], explanation: 'Şal odaklı kombin.' };
+    const anchored = await generateOutfit(email, 'Günlük', undefined, { usage: 'automatic', anchorClothId: 'scarf-1' });
+    assert.match(prompts[1], /scarf-1/);
+    assert.deepEqual(anchored.outfit.map(i => i._id), ['top-1', 'scarf-1', 'bottom-1']);
+
+    // 3) includeHeadscarf=true: prompt includes headscarf guidance and output accepts 1 headscarf, sorted
+    includeHeadscarf = true;
+    modelReply = { selectedIds: ['top-1', 'bottom-1', 'shoes-1', 'scarf-1'], explanation: 'Uyumlu şal eklendi.' };
+    const withScarf = await generateOutfit(email, 'Günlük', undefined, { usage: 'automatic' });
+    assert.match(prompts[2], /headscarf/);
+    assert.match(prompts[2], /accessory/);
+    assert.deepEqual(withScarf.outfit.map(i => i._id), ['top-1', 'scarf-1', 'bottom-1', 'shoes-1']);
+  } finally {
+    process.env.GEMINI_API_KEY = prevKey;
+  }
+});
+
+test('shopping evaluateShopping treats headscarf independently from accessory', () => {
+  const { evaluateShopping } = fixture({
+    '@/models/Cloth': { Cloth: {} },
+    '@/models/User': { User: {} },
+  })('@/lib/shopping');
+
+  const candidateScarf = { category: 'headscarf', colors: ['siyah'], season: ['yaz'], moods: ['günlük'], tags: ['şal'] };
+  const wardrobe = [
+    makePiece('acc-1', 'accessory', { colors: ['siyah'], tags: ['çanta'] }),
+    makePiece('dress-1', 'top', { colors: ['beyaz'], tags: ['elbise'] }),
+  ];
+
+  const evaluation = evaluateShopping(candidateScarf, wardrobe);
+  assert.equal(evaluation.similar.length, 0);
+  assert.deepEqual(evaluation.matched.map(item => item._id), ['acc-1', 'dress-1']);
+});
+
+test('GET and PATCH /api/user read and validate includeHeadscarf preference', async () => {
+  let savedPref = false;
+  const load = fixture({
+    'next-auth': { getServerSession: async () => ({ user: { email } }) },
+    '@/lib/auth': {},
+    '@/lib/mongodb': { connectDB: async () => {} },
+    '@/models/Favorite': { Favorite: { countDocuments: async () => 2 } },
+    '@/models/Wear': { Wear: { countDocuments: async () => 3, distinct: async () => ['a'] } },
+    '@/models/Cloth': { Cloth: {} },
+    '@/models/User': {
+      User: {
+        findOne: () => ({
+          select: () => ({
+            lean: async () => ({ includeHeadscarf: savedPref }),
+          }),
+        }),
+        findOneAndUpdate: (_filter, update) => ({
+          select: () => ({
+            lean: async () => {
+              savedPref = update.$set.includeHeadscarf;
+              return { includeHeadscarf: savedPref };
+            },
+          }),
+        }),
+      },
+    },
+  });
+
+  const { GET, PATCH } = load('@/app/api/user/route');
+  const patch = body => PATCH(new Request('https://example.invalid', { method: 'PATCH', body: JSON.stringify(body) }));
+
+  const initial = await (await GET()).json();
+  assert.equal(initial.includeHeadscarf, false);
+
+  for (const invalid of [{}, { includeHeadscarf: 'true' }, { includeHeadscarf: true, extra: 1 }, ['a']]) {
+    assert.equal((await patch(invalid)).status, 400);
+  }
+
+  const okRes = await patch({ includeHeadscarf: true });
+  assert.equal(okRes.status, 200);
+  assert.deepEqual(await okRes.json(), { includeHeadscarf: true });
+
+  const after = await (await GET()).json();
+  assert.equal(after.includeHeadscarf, true);
+});
+
+test('generateOutfit enforces top/bottom base pieces, allows missing bottom or one-piece, excludes other headscarves on headscarf anchor, and sorts pieces', async t => {
+  const prevKey = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = 'mock-key';
+  const warns = [];
+  t.mock.method(console, 'warn', (...args) => { warns.push(args); });
+
+  try {
+    let wardrobe = [];
+    let modelReply = { selectedIds: [], explanation: 'Açıklama.' };
+    const prompts = [];
+
+    const load = fixture({
+      '@/models/Cloth': {
+        Cloth: {
+          find: () => ({
+            select() { return this; },
+            sort() { return this; },
+            lean: async () => wardrobe,
+          }),
+        },
+      },
+      '@/models/User': {
+        User: {
+          findOne: () => ({
+            select: () => ({
+              lean: async () => ({ includeHeadscarf: true }),
+            }),
+          }),
+          updateOne: async () => ({ matchedCount: 1 }),
+        },
+      },
+      '@/models/GeminiUsage': { GeminiUsage: { updateOne: async () => ({ matchedCount: 1 }) } },
+      '@google/genai': {
+        Type: { OBJECT: 'OBJECT', STRING: 'STRING', ARRAY: 'ARRAY' },
+        GoogleGenAI: class {
+          models = {
+            generateContent: async ({ contents }) => {
+              prompts.push(contents[0].text);
+              return { text: JSON.stringify(modelReply) };
+            },
+          };
+        },
+      },
+    });
+
+    const { generateOutfit } = load('@/lib/outfit');
+    const { sortOutfitPieces } = load('@/lib/categories');
+
+    // 1) Missing top/bottom when both exist in candidates -> falls back with missing_base warning
+    wardrobe = [
+      makePiece('shoes-1', 'shoes'),
+      makePiece('outer-1', 'outerwear'),
+      makePiece('bottom-1', 'bottom'),
+      makePiece('top-1', 'top'),
+      makePiece('acc-1', 'accessory'),
+      makePiece('scarf-1', 'headscarf'),
+    ];
+    modelReply = { selectedIds: ['outer-1', 'shoes-1'], explanation: 'Eksik seçim.' };
+    const fallbackResult = await generateOutfit(email, 'Günlük', undefined, { usage: 'automatic' });
+    assert.deepEqual(warns.at(-1), ['outfit fallback:', 'missing_base']);
+    assert.deepEqual(fallbackResult.outfit.map(i => i._id), ['top-1', 'scarf-1', 'bottom-1', 'shoes-1']);
+
+    // 2) Missing bottom in wardrobe: [top, shoes] is accepted without fallback
+    wardrobe = [
+      makePiece('top-1', 'top'),
+      makePiece('shoes-1', 'shoes'),
+    ];
+    modelReply = { selectedIds: ['shoes-1', 'top-1'], explanation: 'Alt olmadan üst ve ayakkabı.' };
+    const noBottomResult = await generateOutfit(email, 'Günlük', undefined, { usage: 'automatic' });
+    assert.equal(noBottomResult.explanation, 'Alt olmadan üst ve ayakkabı.');
+    assert.deepEqual(noBottomResult.outfit.map(i => i._id), ['top-1', 'shoes-1']);
+
+    // 3) One-piece (elbise) selected even when top & bottom exist -> accepted without fallback
+    wardrobe = [
+      makePiece('dress-1', 'top', { tags: ['elbise'] }),
+      makePiece('top-1', 'top'),
+      makePiece('bottom-1', 'bottom'),
+      makePiece('shoes-1', 'shoes'),
+    ];
+    modelReply = { selectedIds: ['shoes-1', 'dress-1'], explanation: 'Elbise kombini.' };
+    const onePieceResult = await generateOutfit(email, 'Günlük', undefined, { usage: 'automatic' });
+    assert.equal(onePieceResult.explanation, 'Elbise kombini.');
+    assert.deepEqual(onePieceResult.outfit.map(i => i._id), ['dress-1', 'shoes-1']);
+
+    // 4) Headscarf anchor excludes other headscarves from candidates and prompt
+    wardrobe = [
+      makePiece('scarf-1', 'headscarf', { tags: ['şal'] }),
+      makePiece('scarf-2', 'headscarf', { tags: ['eşarp'] }),
+      makePiece('top-1', 'top'),
+      makePiece('bottom-1', 'bottom'),
+      makePiece('shoes-1', 'shoes'),
+    ];
+    modelReply = { selectedIds: ['scarf-1', 'top-1', 'bottom-1', 'shoes-1'], explanation: 'Sabit şal kombini.' };
+    const anchoredScarf = await generateOutfit(email, 'Günlük', undefined, {
+      usage: 'automatic',
+      anchorClothId: 'scarf-1',
+    });
+    assert.doesNotMatch(prompts.at(-1), /scarf-2/);
+    assert.match(prompts.at(-1), /başka bir headscarf ekleme/);
+    assert.deepEqual(anchoredScarf.outfit.map(i => i._id), ['top-1', 'scarf-1', 'bottom-1', 'shoes-1']);
+
+    // 5) Shared sort priority matches [dress, top, headscarf, outerwear, bottom, shoes, accessory]
+    const sorted = sortOutfitPieces([
+      makePiece('acc', 'accessory'),
+      makePiece('shoes', 'shoes'),
+      makePiece('bottom', 'bottom'),
+      makePiece('outer', 'outerwear'),
+      makePiece('scarf', 'headscarf'),
+      makePiece('top', 'top'),
+      makePiece('dress', 'top', { tags: ['elbise'] }),
+    ]);
+    assert.deepEqual(sorted.map(i => i._id), ['dress', 'top', 'scarf', 'outer', 'bottom', 'shoes', 'acc']);
+  } finally {
+    process.env.GEMINI_API_KEY = prevKey;
+  }
+});

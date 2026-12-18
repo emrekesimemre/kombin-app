@@ -39,7 +39,7 @@ export async function analyzePhoto(apiKey: string, image: RegExpExecArray, optio
       const analysis = await generateJson(
         apiKey,
         [
-          { text: 'Kıyafeti analiz et. Kategoriyi şemadan seç. Renkleri, mevsimleri, uygun ruh hallerini ve kısa stil etiketlerini Türkçe yaz. Elbise veya tulumu top olarak sınıflandır ve tags dizisine mutlaka elbise veya tulum etiketini ekle.' },
+          { text: 'Kıyafeti analiz et. Kategoriyi şemadan seç. Renkleri, mevsimleri, uygun ruh hallerini ve kısa stil etiketlerini Türkçe yaz. Elbise veya tulumu top olarak sınıflandır ve tags dizisine mutlaka elbise veya tulum etiketini ekle. Şal, eşarp, başörtüsü, yazma ve tülbent gibi başörtülerini (düz zeminde açık serili çekilmiş olsa bile) accessory veya top yerine headscarf olarak sınıflandır ve tags dizisine uygun türü (şal, eşarp, yazma vb.) ekle. Kalın kışlık boyun atkılarını ise accessory olarak bırak.' },
           { inlineData: { mimeType: image[1].toLowerCase(), data: image[2] } },
         ],
         analysisSchema,

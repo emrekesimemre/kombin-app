@@ -1,10 +1,11 @@
-import { DailyLimitError, reserveUsage } from '@/lib/usage';
-import { normalizeCategory } from '@/lib/categories';
+import { DailyLimitError, releaseUsage, reserveUsage } from '@/lib/usage';
+import { normalizeCategory, sortOutfitPieces } from '@/lib/categories';
 import { storedPhoto } from './cloudinary';
 import { Cloth } from '@/models/Cloth';
+import { User } from '@/models/User';
 import type { Types } from 'mongoose';
 import { Type, type Schema } from '@google/genai';
-import { generateJson, stringList } from '@/lib/gemini';
+import { generateJson, geminiErrorInfo, isTransientGeminiError, stringList } from '@/lib/gemini';
 
 const outfitSchema: Schema = {
   type: Type.OBJECT,
@@ -40,7 +41,8 @@ export function isOnePiece(item: WardrobeItem) {
     /elbise|tulum/.test(text.toLowerCase().replaceAll('i̇', 'i')));
 }
 
-const extras = ['shoes', 'outerwear', 'accessory'];
+const baseExtras = ['shoes', 'outerwear', 'accessory'];
+const extras = [...baseExtras, 'headscarf'];
 
 export function compatible(items: WardrobeItem[]) {
   const single = items.find(isOnePiece);
@@ -48,13 +50,21 @@ export function compatible(items: WardrobeItem[]) {
     (!isOnePiece(item) && extras.includes(item.category)));
 }
 
-function pickFallbackOutfit(items: WardrobeItem[], anchor?: WardrobeItem) {
+export function pickFallbackOutfit(
+  items: WardrobeItem[],
+  anchor?: WardrobeItem,
+  { includeHeadscarf = false }: { includeHeadscarf?: boolean } = {},
+) {
   const picked = anchor ? [anchor] : [];
-  for (const category of ['top', 'bottom', ...extras]) {
+  for (const category of ['top', 'bottom', ...baseExtras]) {
+    if (picked.filter(item => item.category !== 'headscarf').length >= 3) break;
     if (picked.some(item => item.category === category)) continue;
     const next = items.find(item => item.category === category && compatible([...picked, item]));
     if (next) picked.push(next);
-    if (picked.length >= 3) break;
+  }
+  if ((includeHeadscarf || anchor?.category === 'headscarf') && !picked.some(item => item.category === 'headscarf')) {
+    const scarf = items.find(item => item.category === 'headscarf' && compatible([...picked, item]));
+    if (scarf) picked.push(scarf);
   }
   return picked.length ? picked : items.slice(0, 1);
 }
@@ -79,22 +89,45 @@ export async function loadWardrobe(userEmail: string, photoIds?: Map<string, str
   }));
 }
 
+const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+
 export async function generateOutfit(
   userEmail: string, mood: string, weather?: WeatherInput,
-  { previous = [], anchorClothId, usage = 'outfit' }: {
+  {
+    previous = [],
+    anchorClothId,
+    usage = 'outfit',
+    maxTotalMs = 26_000,
+    retryDelayMs = 600,
+    wait = sleep,
+    now = Date.now,
+  }: {
     previous?: string[];
     anchorClothId?: string;
     usage?: 'outfit' | 'refresh' | 'automatic';
+    maxTotalMs?: number;
+    retryDelayMs?: number;
+    wait?: (ms: number) => Promise<void>;
+    now?: () => number;
   } = {},
 ) {
   const clothes = await loadWardrobe(userEmail);
   // Resolve the anchor only from this account's projected wardrobe.
   const anchor = clothes.find(item => item._id === anchorClothId);
   if (!clothes.length || (anchorClothId && !anchor)) return null;
-  if (usage !== 'automatic') await reserveUsage(userEmail, usage);
-  const candidates = anchor
-    ? clothes.filter(item => item === anchor || compatible([anchor, item]))
-    : clothes;
+
+  const user = typeof User?.findOne === 'function'
+    ? await User.findOne({ email: userEmail }).select('includeHeadscarf').lean<{ includeHeadscarf?: boolean } | null>()
+    : null;
+  const anchorIsHeadscarf = anchor?.category === 'headscarf';
+  const allowHeadscarf = Boolean(user?.includeHeadscarf) || anchorIsHeadscarf;
+
+  const candidates = clothes.filter(item => {
+    if (!allowHeadscarf && item.category === 'headscarf') return false;
+    if (anchorIsHeadscarf && item.category === 'headscarf' && item !== anchor) return false;
+    return !anchor || item === anchor || compatible([anchor, item]);
+  });
+  if (!candidates.length) return null;
 
   const weatherText = weather
     ? `${weather.temp ?? '?'}°C ve ${weather.condition ?? 'bilinmiyor'}`
@@ -104,7 +137,7 @@ export async function generateOutfit(
     const choices = previous.length
       ? candidates.filter(item => !previous.includes(item._id)).concat(candidates.filter(item => previous.includes(item._id)))
       : candidates;
-    const outfit = pickFallbackOutfit(choices, fixed);
+    const outfit = sortOutfitPieces(pickFallbackOutfit(choices, fixed, { includeHeadscarf: allowHeadscarf }));
     return {
       outfit,
       explanation: outfit.length === 1
@@ -118,8 +151,13 @@ export async function generateOutfit(
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey || candidates.length < 2) return fallback();
 
-  try {
-    const prompt = `
+  const reservedDay = usage === 'automatic' ? undefined : await reserveUsage(userEmail, usage);
+
+  const hasHeadscarf = !anchorIsHeadscarf && allowHeadscarf && candidates.some(item => item.category === 'headscarf');
+  const hasNonOnePieceTop = candidates.some(item => item.category === 'top' && !isOnePiece(item));
+  const hasBottom = candidates.some(item => item.category === 'bottom');
+
+  const prompt = `
   Ruh hali: ${mood}
   Hava: ${weatherText}
   Dolap: ${JSON.stringify(candidates)}
@@ -128,32 +166,89 @@ ${previous.length ? 'Mümkünse önceki seçimden farklı parçalar kullan: ' + 
   ${anchor ? 'Sabit parça ID ' + anchor._id + ' kesinlikle selectedIds içinde olmalı. Diğer parçaları bunun etrafında tamamla.' : ''}
   Sabit veya önerilen herhangi bir parçanın tags veya description alanında elbise ya da tulum geçiyorsa bu tek parçadır.
   Yanına kesinlikle alt giyim (bottom, pantolon, etek), üst veya ikinci tek parça ekleme.
-  Yalnızca dış giyim, ayakkabı ve aksesuar ile tamamla. Bu kural diğer tercihlerden önceliklidir.
-  Aksi halde mümkünse bir üst, bir alt ve bir ayakkabı seç. Renk, mevsim, ruh hali ve etiketleri dikkate al.
+  Yalnızca dış giyim, ayakkabı, aksesuar ve şal/eşarp ile tamamla. Bu kural diğer tercihlerden önceliklidir.
+  Aksi halde (tek parça seçilmediyse) dolapta varsa mutlaka 1 adet elbise/tulum olmayan top ve mutlaka 1 adet bottom seç; hava durumu veya ruh hali tam uymasa bile mevcut en uygun üst ve alt parçayı seç, bu iki slotu boş bırakma; ayrıca mümkünse shoes ekle. Renk, mevsim, ruh hali ve etiketleri dikkate al.
+  ${anchorIsHeadscarf
+    ? 'Sabit parça zaten bir headscarf (şal/eşarp) olduğu için başörtüsü seçilidir; başka bir headscarf ekleme.'
+    : hasHeadscarf
+      ? 'Dolapta headscarf kategorisinde şal veya eşarp var. Mümkünse renk, mevsim ve ruh haliyle uyumlu 1 adet headscarf parçası da seç; headscarf ayrı bir başörtüsü slotudur, accessory (çanta, takı, kemer vb.) slotuyla çakışmaz ve onun yerine geçmez. En fazla 1 headscarf seç.'
+      : ''}
   selectedIds için yalnızca dolaptaki _id değerlerini kullan. En az iki farklı parça seç, ID tekrarlama.
   Seçimini explanation alanında kısa ve samimi bir Türkçe yorumla açıkla.`;
-    const { selectedIds, explanation } = await generateJson(apiKey, [{ text: prompt }], outfitSchema);
-    const allowedIds = new Set(candidates.map((item) => item._id));
-    if (
-      !Array.isArray(selectedIds) ||
-      selectedIds.length < 2 ||
-      (anchor && !selectedIds.includes(anchor._id)) ||
-      new Set(selectedIds).size !== selectedIds.length ||
-      !selectedIds.every((id) => typeof id === 'string' && allowedIds.has(id)) ||
-      typeof explanation !== 'string' ||
-      !explanation.trim()
-    ) {
-      return fallback();
-    }
 
-    const outfit = candidates.filter(item => selectedIds.includes(item._id));
-    if (!compatible(outfit)) return fallback(anchor ?? outfit.find(isOnePiece));
-    return {
-      outfit,
-      explanation: explanation.trim(),
-    };
-  } catch (error) {
-    if (error instanceof DailyLimitError) throw error;
-    return fallback();
+  const attemptTimeoutMs = 22_000;
+  const retryMinRemainingMs = 8_000;
+  const deadline = now() + maxTotalMs;
+  let lastError: unknown;
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const remainingMs = deadline - now();
+    const timeoutMs = Math.max(1_000, Math.min(attemptTimeoutMs, remainingMs));
+    try {
+      const { selectedIds, explanation } = await generateJson(apiKey, [{ text: prompt }], outfitSchema, { timeoutMs });
+      const allowedIds = new Set(candidates.map((item) => item._id));
+      if (
+        !Array.isArray(selectedIds) ||
+        selectedIds.length < 2 ||
+        (anchor && !selectedIds.includes(anchor._id)) ||
+        new Set(selectedIds).size !== selectedIds.length ||
+        !selectedIds.every((id) => typeof id === 'string' && allowedIds.has(id)) ||
+        typeof explanation !== 'string' ||
+        !explanation.trim()
+      ) {
+        console.warn('outfit fallback:', 'invalid_response');
+        return fallback();
+      }
+
+      const outfit = candidates.filter(item => selectedIds.includes(item._id));
+      if (!compatible(outfit) || outfit.filter(item => item.category === 'headscarf').length > 1) {
+        console.warn('outfit fallback:', 'incompatible');
+        return fallback(anchor ?? outfit.find(isOnePiece));
+      }
+      if (
+        !outfit.some(isOnePiece) &&
+        ((hasNonOnePieceTop && !outfit.some(item => item.category === 'top' && !isOnePiece(item))) ||
+          (hasBottom && !outfit.some(item => item.category === 'bottom')))
+      ) {
+        console.warn('outfit fallback:', 'missing_base');
+        return fallback(anchor);
+      }
+      return {
+        outfit: sortOutfitPieces(outfit),
+        explanation: explanation.trim(),
+      };
+    } catch (error) {
+      if (error instanceof DailyLimitError) {
+        if (usage !== 'automatic' && reservedDay) {
+          await releaseUsage(userEmail, usage, reservedDay);
+        }
+        throw error;
+      }
+      lastError = error;
+      const canRetry =
+        attempt === 0 &&
+        isTransientGeminiError(error, apiKey, '') &&
+        deadline - now() - retryDelayMs >= retryMinRemainingMs;
+      if (canRetry) {
+        await wait(retryDelayMs);
+        continue;
+      }
+      break;
+    }
   }
+
+  if (usage !== 'automatic' && reservedDay) {
+    await releaseUsage(userEmail, usage, reservedDay);
+  }
+  const info = geminiErrorInfo(lastError, apiKey, '');
+  const code = lastError && typeof lastError === 'object' && 'code' in lastError && typeof lastError.code === 'string'
+    ? lastError.code
+    : info.googleError?.status ?? null;
+  console.warn('outfit fallback: gemini_error', {
+    name: info.name,
+    status: info.status,
+    code,
+    message: info.message.replace(/\s+/g, ' ').trim().slice(0, 180),
+  });
+  return fallback();
 }

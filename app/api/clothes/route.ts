@@ -68,7 +68,7 @@ export async function POST(req: Request) {
         const info = geminiErrorInfo(error, apiKey, image[2]);
         console.error('[clothes:POST] Gemini error:', JSON.stringify(info, null, 2));
         if (info.status === 429) {
-          return NextResponse.json({ error: 'Analiz kotası doldu. Daha sonra tekrar dene.' },
+          return NextResponse.json({ error: 'Analiz kotası şu an dolu, biraz sonra tekrar dene.' },
             { status: 429, headers: { 'Retry-After': '10' } });
         }
         if (info.status === 503 || info.googleError?.status === 'UNAVAILABLE') {

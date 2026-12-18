@@ -4,7 +4,7 @@ import { RefreshCw } from 'lucide-react';
 import type { Activity } from '@/app/hooks/useActivity';
 import type { useWardrobe } from '@/app/hooks/useWardrobe';
 import type { useWeather } from '@/app/hooks/useWeather';
-import { categoryName } from '@/lib/categories';
+import { categoryName, sortOutfitPieces } from '@/lib/categories';
 import { countActiveWardrobePieces, MIN_SHOPPING_WARDROBE } from '@/lib/wardrobeInsights';
 import { OutfitSkeleton, Skeleton } from '../Skeleton';
 import { ClothImage } from './ClothImage';
@@ -80,7 +80,7 @@ function DailyLook({ activity, clothes, weather }: Pick<TodayProps, 'activity' |
 
   if (pending) return <OutfitSkeleton />;
   if (!look) return <LoadError message={error || "Günün kombini alınamadı."} retry={() => reload(false)} />;
-  const pieces = clothes.filter(item => look.ids.includes(item._id));
+  const pieces = sortOutfitPieces(clothes.filter(item => look.ids.includes(item._id)));
   return (
     <article className="panel flow daily">
       <div className="card-heading">
@@ -92,7 +92,7 @@ function DailyLook({ activity, clothes, weather }: Pick<TodayProps, 'activity' |
         <p className="muted">Bu kombindeki bir parça artık dolabında yok. Yeni bir öneri için Yenile’ye dokun.</p>
       ) : (
         <>
-          <div className={pieces.length <= 3 ? 'lookbook-preview' : 'pieces'}>
+          <div className={pieces.length <= 3 ? 'lookbook-preview' : pieces.length === 4 ? 'pieces grid-two' : 'pieces'}>
             {pieces.map(item => <ClothImage key={item._id} src={item.imageUrl} alt={categoryName(item.category)} />)}
           </div>
           <p>{look.explanation}</p>

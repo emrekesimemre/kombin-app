@@ -11,18 +11,58 @@ import { Wear } from '@/models/Wear';
 export async function GET() {
   const userEmail = (await getServerSession(authOptions))?.user?.email;
   if (!userEmail) return Response.json({}, { status: 401 });
+  const { connectDB } = await import('@/lib/mongodb');
+  await connectDB();
   const day = dayKey();
-  const [favorites, month, worn] = await Promise.all([
+  const [favorites, month, worn, user] = await Promise.all([
     Favorite.countDocuments({ userEmail }),
     Wear.countDocuments({ userEmail, day: { $gte: day.slice(0, 7) + '-01', $lte: day } }),
     Wear.distinct('outfit', { userEmail, day }),
+    User.findOne({ email: userEmail }).select('includeHeadscarf').lean<{ includeHeadscarf?: boolean } | null>(),
   ]);
-  return Response.json({ day, favorites, month, worn });
+  return Response.json({
+    day,
+    favorites,
+    month,
+    worn,
+    includeHeadscarf: Boolean(user?.includeHeadscarf),
+  });
+}
+
+export async function PATCH(request: Request) {
+  const userEmail = (await getServerSession(authOptions))?.user?.email;
+  if (!userEmail) return Response.json({}, { status: 401 });
+
+  const body = await request.json().catch(() => null);
+  const allowed = new Set(['includeHeadscarf']);
+  if (
+    !body ||
+    typeof body !== 'object' ||
+    Array.isArray(body) ||
+    !Object.keys(body).length ||
+    Object.keys(body).some(key => !allowed.has(key)) ||
+    typeof (body as { includeHeadscarf?: unknown }).includeHeadscarf !== 'boolean'
+  ) {
+    return Response.json({ error: 'Geçersiz tercih.' }, { status: 400 });
+  }
+
+  const { connectDB } = await import('@/lib/mongodb');
+  await connectDB();
+  const updated = await User.findOneAndUpdate(
+    { email: userEmail },
+    { $set: { includeHeadscarf: (body as { includeHeadscarf: boolean }).includeHeadscarf } },
+    { returnDocument: 'after', runValidators: true },
+  ).select('includeHeadscarf').lean<{ includeHeadscarf?: boolean } | null>();
+
+  if (!updated) return Response.json({ error: 'Kullanıcı bulunamadı.' }, { status: 404 });
+  return Response.json({ includeHeadscarf: Boolean(updated.includeHeadscarf) });
 }
 
 export async function DELETE() {
   const userEmail = (await getServerSession(authOptions))?.user?.email;
   if (!userEmail) return Response.json({}, { status: 401 });
+  const { connectDB } = await import('@/lib/mongodb');
+  await connectDB();
   const photoIds = await Cloth.distinct('publicId', { userEmail }) as string[];
   // Keep the identifiers for retry until all remote deletes are confirmed.
   for (let index = 0; index < photoIds.length; index += 6) {

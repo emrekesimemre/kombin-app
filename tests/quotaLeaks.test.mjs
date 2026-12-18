@@ -1,0 +1,482 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
+import { posix } from 'node:path';
+import ts from 'typescript';
+
+const requirePackage = createRequire(import.meta.url);
+
+function fixture(mocks = {}) {
+  const modules = new Map(Object.entries(mocks));
+  function load(name) {
+    if (modules.has(name)) return modules.get(name);
+    if (!name.startsWith('@/')) return requirePackage(name);
+    const src = readFileSync(new URL('../' + name.slice(2) + '.ts', import.meta.url), 'utf8');
+    const js = ts.transpile(src, { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true });
+    const exports = {};
+    modules.set(name, exports);
+    const resolve = path => load(path.startsWith('.') ? posix.join(posix.dirname(name), path) : path);
+    new Function('require', 'exports', js)(resolve, exports);
+    return exports;
+  }
+  return load;
+}
+
+Object.assign(process.env, {
+  CLOUDINARY_CLOUD_NAME: 'my_cloud',
+  CLOUDINARY_API_KEY: 'mock',
+  CLOUDINARY_API_SECRET: 'demo',
+  CLOUDINARY_AUTH_TOKEN_KEY: '',
+  NEXTAUTH_SECRET: 'test-only',
+  GEMINI_API_KEY: 'mock-key',
+});
+
+const email = 'test@example.invalid';
+const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
+const validAnalysis = { category: 'top', colors: ['beyaz'], moods: ['günlük'], season: ['yaz'], tags: ['tişört'] };
+const post = (handler, data) =>
+  handler(new Request('https://example.invalid', { method: 'POST', body: JSON.stringify(data) }));
+
+test('daily route calls connectDB before querying User', async () => {
+  const events = [];
+  const load = fixture({
+    'next-auth': { getServerSession: async () => ({ user: { email } }) },
+    '@/lib/auth': {},
+    '@/lib/mongodb': { connectDB: async () => { events.push('connectDB'); } },
+    '@/models/User': {
+      User: {
+        findOne: () => ({
+          select: async () => {
+            events.push('findOne');
+            return null;
+          },
+        }),
+      },
+    },
+    '@/lib/outfit': { generateOutfit: async () => null },
+  });
+
+  const res = await post(load('@/app/api/daily/route').POST, { lookupOnly: true });
+  assert.equal(res.status, 204);
+  assert.deepEqual(events, ['connectDB', 'findOne']);
+});
+
+test('shopping-check refunds user shoppingCheck quota on photo error, global limit, and signAnalysis error without touching GeminiUsage', async () => {
+  for (const mode of ['analyzeError', 'adviceDailyLimit', 'signError']) {
+    let userCount = 0;
+    let releaseCalls = 0;
+    let globalReserveCount = 0;
+    let globalCalls = 0;
+
+    const load = fixture({
+      'next-auth': { getServerSession: async () => ({ user: { email } }) },
+      '@/lib/auth': {},
+      '@/lib/mongodb': { connectDB: async () => {} },
+      '@/models/User': {
+        User: {
+          updateOne: async (_filter, update) => {
+            if (Array.isArray(update)) {
+              userCount += 1;
+            } else if (update?.$inc && typeof update.$inc['usage.shoppingCheck.count'] === 'number') {
+              releaseCalls += 1;
+              userCount = Math.max(0, userCount + update.$inc['usage.shoppingCheck.count']);
+            }
+            return { matchedCount: 1 };
+          },
+        },
+      },
+      '@/models/GeminiUsage': {
+        GeminiUsage: {
+          updateOne: async (_filter, _update, opts) => {
+            if (mode === 'adviceDailyLimit' && globalReserveCount >= 1) {
+              if (opts?.upsert) throw Object.assign(Error('duplicate'), { code: 11000 });
+              return { matchedCount: 0 };
+            }
+            globalReserveCount += 1;
+            return { matchedCount: 1 };
+          },
+        },
+      },
+      '@/models/Cloth': {
+        Cloth: {
+          find: () => ({
+            select() { return this; },
+            sort() { return this; },
+            lean: async () => ['shoes', 'accessory', 'outerwear'].map(category => ({
+              ...validAnalysis, _id: category, category, tags: [], publicId: 'wardrobe/' + category,
+            })),
+          }),
+        },
+      },
+      '@/lib/shoppingProof': {
+        signAnalysis: () => {
+          if (mode === 'signError') throw new Error('sign failed');
+          return 'proof-ok';
+        },
+      },
+      '@google/genai': {
+        Type: { OBJECT: 'OBJECT', STRING: 'STRING', ARRAY: 'ARRAY' },
+        GoogleGenAI: class {
+          models = {
+            generateContent: async () => {
+              globalCalls += 1;
+              if (mode === 'analyzeError') {
+                throw Object.assign(new Error(JSON.stringify({ error: { code: 400, message: 'bad image' } })), {
+                  name: 'ApiError',
+                  status: 400,
+                });
+              }
+              return { text: JSON.stringify(globalCalls === 1 ? validAnalysis : {}) };
+            },
+          };
+        },
+      },
+    });
+
+    const res = await post(load('@/app/api/shopping-check/route').POST, { imageBase64: image });
+    assert.equal(res.status, mode === 'adviceDailyLimit' ? 429 : 502);
+    assert.equal(releaseCalls, 1);
+    assert.equal(userCount, 0);
+    assert.equal(globalReserveCount, mode === 'signError' ? 2 : 1);
+  }
+});
+
+test('generateOutfit skips reserveUsage when candidates < 2 or apiKey missing', async () => {
+  for (const scenario of ['singleItem', 'onePieceAnchor', 'missingKey']) {
+    let reserveCalls = 0;
+    let geminiCalls = 0;
+    const prevKey = process.env.GEMINI_API_KEY;
+    if (scenario === 'missingKey') process.env.GEMINI_API_KEY = '';
+
+    try {
+      const items = scenario === 'singleItem'
+        ? [{ _id: '1', category: 'top', colors: ['siyah'], season: ['yaz'], moods: [], tags: [], publicId: 'w/1' }]
+        : scenario === 'onePieceAnchor'
+          ? [
+              { _id: '1', category: 'top', colors: ['siyah'], season: ['yaz'], moods: [], tags: ['elbise'], publicId: 'w/1' },
+              { _id: '2', category: 'bottom', colors: ['beyaz'], season: ['yaz'], moods: [], tags: [], publicId: 'w/2' },
+            ]
+          : [
+              { _id: '1', category: 'top', colors: ['siyah'], season: ['yaz'], moods: [], tags: [], publicId: 'w/1' },
+              { _id: '2', category: 'bottom', colors: ['beyaz'], season: ['yaz'], moods: [], tags: [], publicId: 'w/2' },
+            ];
+
+      const load = fixture({
+        '@/models/Cloth': {
+          Cloth: {
+            find: () => ({
+              select() { return this; },
+              sort() { return this; },
+              lean: async () => items,
+            }),
+          },
+        },
+        '@/models/User': {
+          User: {
+            updateOne: async () => {
+              reserveCalls += 1;
+              return { matchedCount: 1 };
+            },
+          },
+        },
+        '@/models/GeminiUsage': { GeminiUsage: { updateOne: async () => ({ matchedCount: 1 }) } },
+        '@google/genai': {
+          Type: { OBJECT: 'OBJECT', STRING: 'STRING', ARRAY: 'ARRAY' },
+          GoogleGenAI: class {
+            models = { generateContent: async () => { geminiCalls += 1; return {}; } };
+          },
+        },
+      });
+
+      const result = await load('@/lib/outfit').generateOutfit(
+        email,
+        'Günlük',
+        undefined,
+        scenario === 'onePieceAnchor' ? { usage: 'outfit', anchorClothId: '1' } : { usage: 'outfit' },
+      );
+      assert.ok(result);
+      assert.equal(reserveCalls, 0);
+      assert.equal(geminiCalls, 0);
+    } finally {
+      process.env.GEMINI_API_KEY = prevKey;
+    }
+  }
+});
+
+test('generateOutfit refunds outfit and refresh usage when global 450 DailyLimitError is thrown', async () => {
+  for (const usageKind of ['outfit', 'refresh']) {
+    let count = 0;
+    let releaseCalls = 0;
+    const field = `usage.${usageKind}.count`;
+
+    const load = fixture({
+      '@/models/Cloth': {
+        Cloth: {
+          find: () => ({
+            select() { return this; },
+            sort() { return this; },
+            lean: async () => [
+              { _id: '1', category: 'top', colors: ['siyah'], season: ['yaz'], moods: [], tags: [], publicId: 'w/1' },
+              { _id: '2', category: 'bottom', colors: ['beyaz'], season: ['yaz'], moods: [], tags: [], publicId: 'w/2' },
+            ],
+          }),
+        },
+      },
+      '@/models/User': {
+        User: {
+          updateOne: async (_filter, update) => {
+            if (Array.isArray(update)) {
+              count += 1;
+            } else if (update?.$inc && typeof update.$inc[field] === 'number') {
+              releaseCalls += 1;
+              count = Math.max(0, count + update.$inc[field]);
+            }
+            return { matchedCount: 1 };
+          },
+        },
+      },
+      '@/models/GeminiUsage': {
+        GeminiUsage: {
+          updateOne: async (_f, _u, opts) => {
+            if (opts?.upsert) throw Object.assign(Error('duplicate'), { code: 11000 });
+            return { matchedCount: 0 };
+          },
+        },
+      },
+      '@google/genai': {
+        Type: { OBJECT: 'OBJECT', STRING: 'STRING', ARRAY: 'ARRAY' },
+        GoogleGenAI: class { models = { generateContent: async () => { throw new Error('should not reach'); } }; },
+      },
+    });
+
+    const { generateOutfit } = load('@/lib/outfit');
+    const { DailyLimitError } = load('@/lib/usage');
+    await assert.rejects(
+      generateOutfit(email, 'Günlük', undefined, { usage: usageKind }),
+      err => err instanceof DailyLimitError,
+    );
+    assert.equal(releaseCalls, 1);
+    assert.equal(count, 0);
+  }
+});
+
+test('generateOutfit returns fallback, logs sanitized error info, and refunds usage on transient gemini_error', async t => {
+  let count = 0;
+  let releaseCalls = 0;
+  const warns = [];
+  t.mock.method(console, 'warn', (...args) => { warns.push(args); });
+
+  const load = fixture({
+    '@/models/Cloth': {
+      Cloth: {
+        find: () => ({
+          select() { return this; },
+          sort() { return this; },
+          lean: async () => [
+            { _id: '1', category: 'top', colors: ['siyah'], season: ['yaz'], moods: [], tags: [], publicId: 'w/1' },
+            { _id: '2', category: 'bottom', colors: ['beyaz'], season: ['yaz'], moods: [], tags: [], publicId: 'w/2' },
+            { _id: '3', category: 'shoes', colors: ['siyah'], season: ['yaz'], moods: [], tags: [], publicId: 'w/3' },
+          ],
+        }),
+      },
+    },
+    '@/models/User': {
+      User: {
+        findOne: () => ({ select: () => ({ lean: async () => ({ includeHeadscarf: false }) }) }),
+        updateOne: async (_filter, update) => {
+          if (Array.isArray(update)) {
+            count += 1;
+          } else if (update?.$inc && typeof update.$inc['usage.outfit.count'] === 'number') {
+            releaseCalls += 1;
+            count = Math.max(0, count + update.$inc['usage.outfit.count']);
+          }
+          return { matchedCount: 1 };
+        },
+      },
+    },
+    '@/models/GeminiUsage': { GeminiUsage: { updateOne: async () => ({ matchedCount: 1 }) } },
+    '@google/genai': {
+      Type: { OBJECT: 'OBJECT', STRING: 'STRING', ARRAY: 'ARRAY' },
+      GoogleGenAI: class {
+        models = {
+          generateContent: async () => {
+            throw Object.assign(
+              new Error(JSON.stringify({
+                error: { code: 503, status: 'UNAVAILABLE', message: 'overloaded for key mock-key' },
+              })),
+              { name: 'ApiError', status: 503 },
+            );
+          },
+        };
+      },
+    },
+  });
+
+  const { generateOutfit } = load('@/lib/outfit');
+  const result = await generateOutfit(email, 'Günlük', undefined, { usage: 'outfit' });
+
+  assert.ok(result);
+  assert.deepEqual(result.outfit.map(i => i._id), ['1', '2', '3']);
+  assert.equal(releaseCalls, 1);
+  assert.equal(count, 0);
+  assert.equal(warns.length, 1);
+  assert.equal(warns[0][0], 'outfit fallback: gemini_error');
+  assert.equal(warns[0][1].name, 'ApiError');
+  assert.equal(warns[0][1].status, 503);
+  assert.equal(warns[0][1].code, 'UNAVAILABLE');
+  assert.doesNotMatch(warns[0][1].message, /mock-key/);
+  assert.doesNotMatch(JSON.stringify(warns[0][1]), new RegExp(email));
+});
+
+test('generateOutfit retries once on fast 503 and returns Gemini response without releasing usage', async () => {
+  let count = 0;
+  let releaseCalls = 0;
+  let attempts = 0;
+  let clock = 10_000;
+  const timeouts = [];
+  const waits = [];
+
+  const load = fixture({
+    '@/models/Cloth': {
+      Cloth: {
+        find: () => ({
+          select() { return this; },
+          sort() { return this; },
+          lean: async () => [
+            { _id: '1', category: 'top', colors: ['siyah'], season: ['yaz'], moods: [], tags: [], publicId: 'w/1' },
+            { _id: '2', category: 'bottom', colors: ['beyaz'], season: ['yaz'], moods: [], tags: [], publicId: 'w/2' },
+            { _id: '3', category: 'shoes', colors: ['siyah'], season: ['yaz'], moods: [], tags: [], publicId: 'w/3' },
+          ],
+        }),
+      },
+    },
+    '@/models/User': {
+      User: {
+        findOne: () => ({ select: () => ({ lean: async () => ({ includeHeadscarf: false }) }) }),
+        updateOne: async (_filter, update) => {
+          if (Array.isArray(update)) {
+            count += 1;
+          } else if (update?.$inc && typeof update.$inc['usage.outfit.count'] === 'number') {
+            releaseCalls += 1;
+            count = Math.max(0, count + update.$inc['usage.outfit.count']);
+          }
+          return { matchedCount: 1 };
+        },
+      },
+    },
+    '@/models/GeminiUsage': { GeminiUsage: { updateOne: async () => ({ matchedCount: 1 }) } },
+    '@google/genai': {
+      Type: { OBJECT: 'OBJECT', STRING: 'STRING', ARRAY: 'ARRAY' },
+      GoogleGenAI: class {
+        models = {
+          generateContent: async ({ config }) => {
+            attempts += 1;
+            timeouts.push(config.httpOptions.timeout);
+            if (attempts === 1) {
+              clock += 1_300;
+              throw Object.assign(
+                new Error(JSON.stringify({ error: { code: 503, status: 'UNAVAILABLE', message: 'busy' } })),
+                { name: 'ApiError', status: 503 },
+              );
+            }
+            return { text: JSON.stringify({ selectedIds: ['1', '2', '3'], explanation: 'İkinci denemede hazır.' }) };
+          },
+        };
+      },
+    },
+  });
+
+  const { generateOutfit } = load('@/lib/outfit');
+  const result = await generateOutfit(email, 'Günlük', undefined, {
+    usage: 'outfit',
+    now: () => clock,
+    wait: async ms => {
+      waits.push(ms);
+      clock += ms;
+    },
+  });
+
+  assert.equal(attempts, 2);
+  assert.deepEqual(waits, [600]);
+  assert.deepEqual(timeouts, [22_000, 22_000]);
+  assert.equal(result.explanation, 'İkinci denemede hazır.');
+  assert.deepEqual(result.outfit.map(i => i._id), ['1', '2', '3']);
+  assert.equal(releaseCalls, 0);
+  assert.equal(count, 1);
+});
+
+test('generateOutfit skips retry and refunds usage when budget < 8000ms or error is non-transient', async t => {
+  t.mock.method(console, 'warn', () => {});
+
+  for (const mode of ['lowBudgetTransient', 'permanent400']) {
+    let count = 0;
+    let releaseCalls = 0;
+    let attempts = 0;
+    let clock = 50_000;
+    const waits = [];
+
+    const load = fixture({
+      '@/models/Cloth': {
+        Cloth: {
+          find: () => ({
+            select() { return this; },
+            sort() { return this; },
+            lean: async () => [
+              { _id: '1', category: 'top', colors: ['siyah'], season: ['yaz'], moods: [], tags: [], publicId: 'w/1' },
+              { _id: '2', category: 'bottom', colors: ['beyaz'], season: ['yaz'], moods: [], tags: [], publicId: 'w/2' },
+              { _id: '3', category: 'shoes', colors: ['siyah'], season: ['yaz'], moods: [], tags: [], publicId: 'w/3' },
+            ],
+          }),
+        },
+      },
+      '@/models/User': {
+        User: {
+          findOne: () => ({ select: () => ({ lean: async () => ({ includeHeadscarf: false }) }) }),
+          updateOne: async (_filter, update) => {
+            if (Array.isArray(update)) {
+              count += 1;
+            } else if (update?.$inc && typeof update.$inc['usage.outfit.count'] === 'number') {
+              releaseCalls += 1;
+              count = Math.max(0, count + update.$inc['usage.outfit.count']);
+            }
+            return { matchedCount: 1 };
+          },
+        },
+      },
+      '@/models/GeminiUsage': { GeminiUsage: { updateOne: async () => ({ matchedCount: 1 }) } },
+      '@google/genai': {
+        Type: { OBJECT: 'OBJECT', STRING: 'STRING', ARRAY: 'ARRAY' },
+        GoogleGenAI: class {
+          models = {
+            generateContent: async () => {
+              attempts += 1;
+              if (mode === 'lowBudgetTransient') {
+                clock += 18_500;
+                throw Object.assign(new Error('Request timed out'), { name: 'TimeoutError' });
+              }
+              throw Object.assign(
+                new Error(JSON.stringify({ error: { code: 400, message: 'invalid request' } })),
+                { name: 'ApiError', status: 400 },
+              );
+            },
+          };
+        },
+      },
+    });
+
+    const { generateOutfit } = load('@/lib/outfit');
+    const result = await generateOutfit(email, 'Günlük', undefined, {
+      usage: 'outfit',
+      now: () => clock,
+      wait: async ms => { waits.push(ms); },
+    });
+
+    assert.ok(result);
+    assert.deepEqual(result.outfit.map(i => i._id), ['1', '2', '3']);
+    assert.equal(attempts, 1);
+    assert.deepEqual(waits, []);
+    assert.equal(releaseCalls, 1);
+    assert.equal(count, 0);
+  }
+});

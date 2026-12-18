@@ -178,7 +178,7 @@ test('account deletion preserves retry data after a remote failure and accepts a
   const records = { deleteMany: async () => { committed = true; } };
   const load = fixture({
     'next-auth': { getServerSession: async () => ({ user: { email } }) },
-    '@/lib/auth': {},
+    '@/lib/auth': {}, '@/lib/mongodb': { connectDB: async () => {} },
     mongoose: { connection: { transaction: async fn => fn({}) } },
     '@/models/User': { User: { deleteOne: async () => {} } },
     '@/models/Wear': { Wear: records }, '@/models/Favorite': { Favorite: records },
