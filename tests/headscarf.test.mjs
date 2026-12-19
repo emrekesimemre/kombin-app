@@ -143,7 +143,7 @@ test('generateOutfit respects includeHeadscarf preference and allows headscarf a
       makePiece('scarf-1', 'headscarf', { tags: ['şal'] }),
     ];
 
-    let modelReply = { selectedIds: ['top-1', 'bottom-1', 'shoes-1'], explanation: 'Şık bir seçim.' };
+    let modelReply = { selectedIds: ['p1', 'p2', 'p3'], explanation: 'Şık bir seçim.' };
 
     const load = fixture({
       '@/models/Cloth': {
@@ -184,16 +184,18 @@ test('generateOutfit respects includeHeadscarf preference and allows headscarf a
     // 1) includeHeadscarf=false: headscarf excluded from Gemini prompt candidates
     await generateOutfit(email, 'Günlük', undefined, { usage: 'automatic' });
     assert.doesNotMatch(prompts[0], /scarf-1/);
+    assert.doesNotMatch(prompts[0], /top-1|bottom-1|shoes-1/);
 
     // 2) includeHeadscarf=false with headscarf anchorClothId: headscarf allowed as anchor, sorted consistently
-    modelReply = { selectedIds: ['scarf-1', 'top-1', 'bottom-1'], explanation: 'Şal odaklı kombin.' };
+    modelReply = { selectedIds: ['p4', 'p1', 'p2'], explanation: 'Şal odaklı kombin.' };
     const anchored = await generateOutfit(email, 'Günlük', undefined, { usage: 'automatic', anchorClothId: 'scarf-1' });
-    assert.match(prompts[1], /scarf-1/);
+    assert.match(prompts[1], /Sabit parça ID p4/);
+    assert.doesNotMatch(prompts[1], /scarf-1/);
     assert.deepEqual(anchored.outfit.map(i => i._id), ['top-1', 'scarf-1', 'bottom-1']);
 
     // 3) includeHeadscarf=true: prompt includes headscarf guidance and output accepts 1 headscarf, sorted
     includeHeadscarf = true;
-    modelReply = { selectedIds: ['top-1', 'bottom-1', 'shoes-1', 'scarf-1'], explanation: 'Uyumlu şal eklendi.' };
+    modelReply = { selectedIds: ['p1', 'p2', 'p3', 'p4'], explanation: 'Uyumlu şal eklendi.' };
     const withScarf = await generateOutfit(email, 'Günlük', undefined, { usage: 'automatic' });
     assert.match(prompts[2], /headscarf/);
     assert.match(prompts[2], /accessory/);
@@ -323,7 +325,7 @@ test('generateOutfit enforces top/bottom base pieces, allows missing bottom or o
       makePiece('acc-1', 'accessory'),
       makePiece('scarf-1', 'headscarf'),
     ];
-    modelReply = { selectedIds: ['outer-1', 'shoes-1'], explanation: 'Eksik seçim.' };
+    modelReply = { selectedIds: ['p2', 'p1'], explanation: 'Eksik seçim.' };
     const fallbackResult = await generateOutfit(email, 'Günlük', undefined, { usage: 'automatic' });
     assert.deepEqual(warns.at(-1), ['outfit fallback:', 'missing_base']);
     assert.deepEqual(fallbackResult.outfit.map(i => i._id), ['top-1', 'scarf-1', 'bottom-1', 'shoes-1']);
@@ -333,7 +335,7 @@ test('generateOutfit enforces top/bottom base pieces, allows missing bottom or o
       makePiece('top-1', 'top'),
       makePiece('shoes-1', 'shoes'),
     ];
-    modelReply = { selectedIds: ['shoes-1', 'top-1'], explanation: 'Alt olmadan üst ve ayakkabı.' };
+    modelReply = { selectedIds: ['p2', 'p1'], explanation: 'Alt olmadan üst ve ayakkabı.' };
     const noBottomResult = await generateOutfit(email, 'Günlük', undefined, { usage: 'automatic' });
     assert.equal(noBottomResult.explanation, 'Alt olmadan üst ve ayakkabı.');
     assert.deepEqual(noBottomResult.outfit.map(i => i._id), ['top-1', 'shoes-1']);
@@ -345,7 +347,7 @@ test('generateOutfit enforces top/bottom base pieces, allows missing bottom or o
       makePiece('bottom-1', 'bottom'),
       makePiece('shoes-1', 'shoes'),
     ];
-    modelReply = { selectedIds: ['shoes-1', 'dress-1'], explanation: 'Elbise kombini.' };
+    modelReply = { selectedIds: ['p4', 'p1'], explanation: 'Elbise kombini.' };
     const onePieceResult = await generateOutfit(email, 'Günlük', undefined, { usage: 'automatic' });
     assert.equal(onePieceResult.explanation, 'Elbise kombini.');
     assert.deepEqual(onePieceResult.outfit.map(i => i._id), ['dress-1', 'shoes-1']);
@@ -358,7 +360,7 @@ test('generateOutfit enforces top/bottom base pieces, allows missing bottom or o
       makePiece('bottom-1', 'bottom'),
       makePiece('shoes-1', 'shoes'),
     ];
-    modelReply = { selectedIds: ['scarf-1', 'top-1', 'bottom-1', 'shoes-1'], explanation: 'Sabit şal kombini.' };
+    modelReply = { selectedIds: ['p1', 'p2', 'p3', 'p4'], explanation: 'Sabit şal kombini.' };
     const anchoredScarf = await generateOutfit(email, 'Günlük', undefined, {
       usage: 'automatic',
       anchorClothId: 'scarf-1',
@@ -378,6 +380,113 @@ test('generateOutfit enforces top/bottom base pieces, allows missing bottom or o
       makePiece('dress', 'top', { tags: ['elbise'] }),
     ]);
     assert.deepEqual(sorted.map(i => i._id), ['dress', 'top', 'scarf', 'outer', 'bottom', 'shoes', 'acc']);
+  } finally {
+    process.env.GEMINI_API_KEY = prevKey;
+  }
+});
+
+test('generateOutfit uses short prompt IDs, filters previous, normalizes selectedIds, rejects same-category pairs, and logs invalid_response reasons', async t => {
+  const prevKey = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = 'mock-key';
+  const warns = [];
+  t.mock.method(console, 'warn', (...args) => { warns.push(args); });
+
+  try {
+    let wardrobe = [
+      makePiece('65f000000000000000000001', 'outerwear'),
+      makePiece('65f000000000000000000002', 'outerwear'),
+      makePiece('65f000000000000000000003', 'top'),
+      makePiece('65f000000000000000000004', 'bottom'),
+    ];
+    let modelReply = { selectedIds: ['p1', 'p2'], explanation: 'İki dış giyim.' };
+    const prompts = [];
+
+    const load = fixture({
+      '@/models/Cloth': {
+        Cloth: {
+          find: () => ({
+            select() { return this; },
+            sort() { return this; },
+            lean: async () => wardrobe,
+          }),
+        },
+      },
+      '@/models/User': {
+        User: {
+          findOne: () => ({
+            select: () => ({
+              lean: async () => ({ includeHeadscarf: false }),
+            }),
+          }),
+          updateOne: async () => ({ matchedCount: 1 }),
+        },
+      },
+      '@/models/GeminiUsage': { GeminiUsage: { updateOne: async () => ({ matchedCount: 1 }) } },
+      '@google/genai': {
+        Type: { OBJECT: 'OBJECT', STRING: 'STRING', ARRAY: 'ARRAY' },
+        GoogleGenAI: class {
+          models = {
+            generateContent: async ({ contents }) => {
+              prompts.push(contents[0].text);
+              return { text: JSON.stringify(modelReply) };
+            },
+          };
+        },
+      },
+    });
+
+    const { compatible, generateOutfit } = load('@/lib/outfit');
+
+    // compatible() rejects duplicate non-accessory categories and allows multiple accessories
+    assert.equal(compatible([wardrobe[0], wardrobe[1]]), false);
+    assert.equal(compatible([makePiece('a1', 'accessory'), makePiece('a2', 'accessory')]), true);
+
+    // 1) Gemini returns two outerwear pieces -> caught as incompatible
+    await generateOutfit(email, 'Günlük', undefined, { usage: 'automatic' });
+    assert.deepEqual(warns.at(-1), ['outfit fallback:', 'incompatible']);
+
+    // 2) Prompt contains no raw MongoDB _id in Dolap, anchor, or previous; deleted/non-candidate previous IDs are filtered out
+    modelReply = { selectedIds: [' p1 ', 'p2', 'p3', 'p3'], explanation: 'Tekrarlı ve boşluklu ID.' };
+    const normalized = await generateOutfit(email, 'Günlük', undefined, {
+      usage: 'automatic',
+      anchorClothId: '65f000000000000000000001',
+      previous: ['deleted-999', '65f000000000000000000002', '65f000000000000000000003'],
+    });
+    const promptText = prompts.at(-1);
+    assert.doesNotMatch(promptText, /65f00000000000000000000|deleted-999/);
+    assert.match(promptText, /Sabit parça ID p1/);
+    assert.match(promptText, /en az 2 parça kuralı önceliklidir/);
+    assert.match(promptText, /\["p2"\]/);
+    // Normalized deduplicated selection succeeds
+    assert.equal(normalized.explanation, 'Tekrarlı ve boşluklu ID.');
+    assert.deepEqual(
+      normalized.outfit.map(i => i._id),
+      ['65f000000000000000000003', '65f000000000000000000001', '65f000000000000000000004'],
+    );
+
+    // 3) Unknown ID and empty explanation log structured invalid_response without PII or raw IDs
+    modelReply = { selectedIds: ['p1', 'p99'], explanation: 'Bilinmeyen ID.' };
+    await generateOutfit(email, 'Günlük', undefined, { usage: 'automatic' });
+    assert.equal(warns.at(-1)[0], 'outfit fallback: invalid_response');
+    assert.deepEqual(warns.at(-1)[1], {
+      reason: 'unknown_id',
+      candidateCount: 4,
+      returnedCount: 2,
+      hasAnchor: false,
+      usage: 'automatic',
+    });
+    assert.doesNotMatch(JSON.stringify(warns.at(-1)), new RegExp(`${email}|65f00000000000000000000`));
+
+    modelReply = { selectedIds: ['p3', 'p4'], explanation: '   ' };
+    await generateOutfit(email, 'Günlük', undefined, { usage: 'automatic' });
+    assert.equal(warns.at(-1)[0], 'outfit fallback: invalid_response');
+    assert.deepEqual(warns.at(-1)[1], {
+      reason: 'empty_explanation',
+      candidateCount: 4,
+      returnedCount: 2,
+      hasAnchor: false,
+      usage: 'automatic',
+    });
   } finally {
     process.env.GEMINI_API_KEY = prevKey;
   }

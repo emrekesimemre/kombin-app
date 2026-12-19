@@ -155,7 +155,7 @@ export default function AddTab({ queue, shopping, clothes }: {
               </div>
             )}
           </div>
-          <p className="tip"><Sun size={18} />En doğru sonuç için ürünü tek başına ve sade bir ışık/zeminde çek.</p>
+          <p className="tip"><Sun size={18} />En doğru sonuç için ürünü tek başına, iyi ışıkta ve sade bir zeminde yükle; kombin fotoğraflarında yalnızca en baskın parça (ör. mont/ceket) algılanır.</p>
           {checking && shopping.error && <p role="alert">{shopping.error}</p>}
         </>
       )}

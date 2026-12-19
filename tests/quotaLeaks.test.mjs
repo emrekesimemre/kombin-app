@@ -142,8 +142,8 @@ test('shopping-check refunds user shoppingCheck quota on photo error, global lim
   }
 });
 
-test('generateOutfit skips reserveUsage when candidates < 2 or apiKey missing', async () => {
-  for (const scenario of ['singleItem', 'onePieceAnchor', 'missingKey']) {
+test('generateOutfit skips reserveUsage when no compatible pair exists or apiKey missing', async () => {
+  for (const scenario of ['singleItem', 'twoOuterwear', 'onePieceAnchor', 'missingKey']) {
     let reserveCalls = 0;
     let geminiCalls = 0;
     const prevKey = process.env.GEMINI_API_KEY;
@@ -152,15 +152,20 @@ test('generateOutfit skips reserveUsage when candidates < 2 or apiKey missing', 
     try {
       const items = scenario === 'singleItem'
         ? [{ _id: '1', category: 'top', colors: ['siyah'], season: ['yaz'], moods: [], tags: [], publicId: 'w/1' }]
-        : scenario === 'onePieceAnchor'
+        : scenario === 'twoOuterwear'
           ? [
-              { _id: '1', category: 'top', colors: ['siyah'], season: ['yaz'], moods: [], tags: ['elbise'], publicId: 'w/1' },
-              { _id: '2', category: 'bottom', colors: ['beyaz'], season: ['yaz'], moods: [], tags: [], publicId: 'w/2' },
+              { _id: '1', category: 'outerwear', colors: ['siyah'], season: ['kış'], moods: [], tags: [], publicId: 'w/1' },
+              { _id: '2', category: 'outerwear', colors: ['bej'], season: ['kış'], moods: [], tags: [], publicId: 'w/2' },
             ]
-          : [
-              { _id: '1', category: 'top', colors: ['siyah'], season: ['yaz'], moods: [], tags: [], publicId: 'w/1' },
-              { _id: '2', category: 'bottom', colors: ['beyaz'], season: ['yaz'], moods: [], tags: [], publicId: 'w/2' },
-            ];
+          : scenario === 'onePieceAnchor'
+            ? [
+                { _id: '1', category: 'top', colors: ['siyah'], season: ['yaz'], moods: [], tags: ['elbise'], publicId: 'w/1' },
+                { _id: '2', category: 'bottom', colors: ['beyaz'], season: ['yaz'], moods: [], tags: [], publicId: 'w/2' },
+              ]
+            : [
+                { _id: '1', category: 'top', colors: ['siyah'], season: ['yaz'], moods: [], tags: [], publicId: 'w/1' },
+                { _id: '2', category: 'bottom', colors: ['beyaz'], season: ['yaz'], moods: [], tags: [], publicId: 'w/2' },
+              ];
 
       const load = fixture({
         '@/models/Cloth': {
@@ -198,6 +203,10 @@ test('generateOutfit skips reserveUsage when candidates < 2 or apiKey missing', 
       assert.ok(result);
       assert.equal(reserveCalls, 0);
       assert.equal(geminiCalls, 0);
+      if (scenario === 'twoOuterwear') {
+        assert.equal(result.outfit.length, 1);
+        assert.match(result.explanation, /Aynı kategoride birden fazla parça var/);
+      }
     } finally {
       process.env.GEMINI_API_KEY = prevKey;
     }
@@ -380,7 +389,7 @@ test('generateOutfit retries once on fast 503 and returns Gemini response withou
                 { name: 'ApiError', status: 503 },
               );
             }
-            return { text: JSON.stringify({ selectedIds: ['1', '2', '3'], explanation: 'İkinci denemede hazır.' }) };
+            return { text: JSON.stringify({ selectedIds: ['p1', 'p2', 'p3'], explanation: 'İkinci denemede hazır.' }) };
           },
         };
       },

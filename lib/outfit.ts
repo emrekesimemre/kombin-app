@@ -43,8 +43,16 @@ export function isOnePiece(item: WardrobeItem) {
 
 const baseExtras = ['shoes', 'outerwear', 'accessory'];
 const extras = [...baseExtras, 'headscarf'];
+const uniqueCategories = new Set(['top', 'bottom', 'outerwear', 'shoes', 'headscarf']);
 
 export function compatible(items: WardrobeItem[]) {
+  const seenCategories = new Set<string>();
+  for (const item of items) {
+    if (uniqueCategories.has(item.category)) {
+      if (seenCategories.has(item.category)) return false;
+      seenCategories.add(item.category);
+    }
+  }
   const single = items.find(isOnePiece);
   return !single || items.every(item => item === single ||
     (!isOnePiece(item) && extras.includes(item.category)));
@@ -124,7 +132,6 @@ export async function generateOutfit(
 
   const candidates = clothes.filter(item => {
     if (!allowHeadscarf && item.category === 'headscarf') return false;
-    if (anchorIsHeadscarf && item.category === 'headscarf' && item !== anchor) return false;
     return !anchor || item === anchor || compatible([anchor, item]);
   });
   if (!candidates.length) return null;
@@ -132,6 +139,7 @@ export async function generateOutfit(
   const weatherText = weather
     ? `${weather.temp ?? '?'}°C ve ${weather.condition ?? 'bilinmiyor'}`
     : 'bilinmiyor';
+  const allSameCategory = candidates.length > 1 && new Set(candidates.map(item => item.category)).size === 1;
 
   const fallback = (fixed = anchor) => {
     const choices = previous.length
@@ -141,17 +149,46 @@ export async function generateOutfit(
     return {
       outfit,
       explanation: outfit.length === 1
-        ? 'Bu parçaya uygun tamamlayıcı bulunamadı. Ayakkabı veya aksesuar ekleyebilirsin.'
+        ? allSameCategory
+          ? 'Aynı kategoride birden fazla parça var. Kombin oluşturabilmek için üst, alt veya ayakkabı gibi farklı kategorilerden en az bir parça daha ekle.'
+          : 'Bu parçaya uygun tamamlayıcı bulunamadı. Ayakkabı veya aksesuar ekleyebilirsin.'
         : outfit.some(isOnePiece)
           ? 'Tek parçanın silüetini koruyacak tamamlayıcılar seçtim.'
           : 'Dolabındaki parçaları kategorilerine göre bir araya getirdim.',
     };
   };
 
+  const hasCompatiblePair = anchor
+    ? candidates.some(item => item !== anchor && compatible([anchor, item]))
+    : candidates.some((first, i) => candidates.some((second, j) => j > i && compatible([first, second])));
+
   const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey || candidates.length < 2) return fallback();
+  if (!apiKey || !hasCompatiblePair) return fallback();
 
   const reservedDay = usage === 'automatic' ? undefined : await reserveUsage(userEmail, usage);
+
+  const promptIdToItem = new Map<string, WardrobeItem>();
+  const itemIdToPromptId = new Map<string, string>();
+  const promptCandidates = candidates.map((item, index) => {
+    const id = `p${index + 1}`;
+    promptIdToItem.set(id, item);
+    itemIdToPromptId.set(item._id, id);
+    return {
+      id,
+      category: item.category,
+      ...(item.description ? { description: item.description } : {}),
+      colors: item.colors,
+      season: item.season,
+      moods: item.moods,
+      tags: item.tags,
+    };
+  });
+  const promptPrevious = [...new Set(
+    previous
+      .map(id => itemIdToPromptId.get(id))
+      .filter((id): id is string => Boolean(id)),
+  )];
+  const anchorPromptId = anchor ? itemIdToPromptId.get(anchor._id) : undefined;
 
   const hasHeadscarf = !anchorIsHeadscarf && allowHeadscarf && candidates.some(item => item.category === 'headscarf');
   const hasNonOnePieceTop = candidates.some(item => item.category === 'top' && !isOnePiece(item));
@@ -160,10 +197,10 @@ export async function generateOutfit(
   const prompt = `
   Ruh hali: ${mood}
   Hava: ${weatherText}
-  Dolap: ${JSON.stringify(candidates)}
-${previous.length ? 'Mümkünse önceki seçimden farklı parçalar kullan: ' + JSON.stringify(previous) : ''}
+  Dolap: ${JSON.stringify(promptCandidates)}
+${promptPrevious.length ? `Mümkünse önceki seçimden farklı parçalar kullan (en az 2 parça kuralı önceliklidir): ${JSON.stringify(promptPrevious)}` : ''}
 
-  ${anchor ? 'Sabit parça ID ' + anchor._id + ' kesinlikle selectedIds içinde olmalı. Diğer parçaları bunun etrafında tamamla.' : ''}
+  ${anchorPromptId ? 'Sabit parça ID ' + anchorPromptId + ' kesinlikle selectedIds içinde olmalı. Diğer parçaları bunun etrafında tamamla.' : ''}
   Sabit veya önerilen herhangi bir parçanın tags veya description alanında elbise ya da tulum geçiyorsa bu tek parçadır.
   Yanına kesinlikle alt giyim (bottom, pantolon, etek), üst veya ikinci tek parça ekleme.
   Yalnızca dış giyim, ayakkabı, aksesuar ve şal/eşarp ile tamamla. Bu kural diğer tercihlerden önceliklidir.
@@ -173,7 +210,7 @@ ${previous.length ? 'Mümkünse önceki seçimden farklı parçalar kullan: ' + 
     : hasHeadscarf
       ? 'Dolapta headscarf kategorisinde şal veya eşarp var. Mümkünse renk, mevsim ve ruh haliyle uyumlu 1 adet headscarf parçası da seç; headscarf ayrı bir başörtüsü slotudur, accessory (çanta, takı, kemer vb.) slotuyla çakışmaz ve onun yerine geçmez. En fazla 1 headscarf seç.'
       : ''}
-  selectedIds için yalnızca dolaptaki _id değerlerini kullan. En az iki farklı parça seç, ID tekrarlama.
+  selectedIds için yalnızca dolaptaki id değerlerini kullan. En az iki farklı parça seç, ID tekrarlama.
   Seçimini explanation alanında kısa ve samimi bir Türkçe yorumla açıkla.`;
 
   const attemptTimeoutMs = 22_000;
@@ -186,22 +223,38 @@ ${previous.length ? 'Mümkünse önceki seçimden farklı parçalar kullan: ' + 
     const timeoutMs = Math.max(1_000, Math.min(attemptTimeoutMs, remainingMs));
     try {
       const { selectedIds, explanation } = await generateJson(apiKey, [{ text: prompt }], outfitSchema, { timeoutMs });
-      const allowedIds = new Set(candidates.map((item) => item._id));
-      if (
-        !Array.isArray(selectedIds) ||
-        selectedIds.length < 2 ||
-        (anchor && !selectedIds.includes(anchor._id)) ||
-        new Set(selectedIds).size !== selectedIds.length ||
-        !selectedIds.every((id) => typeof id === 'string' && allowedIds.has(id)) ||
-        typeof explanation !== 'string' ||
-        !explanation.trim()
-      ) {
-        console.warn('outfit fallback:', 'invalid_response');
+      const returnedCount = Array.isArray(selectedIds) ? selectedIds.length : 0;
+      const logInvalid = (reason: 'not_array' | 'too_few' | 'missing_anchor' | 'unknown_id' | 'empty_explanation') => {
+        console.warn('outfit fallback: invalid_response', {
+          reason,
+          candidateCount: candidates.length,
+          returnedCount,
+          hasAnchor: Boolean(anchor),
+          usage,
+        });
         return fallback();
+      };
+
+      if (!Array.isArray(selectedIds)) return logInvalid('not_array');
+
+      const normalizedIds: string[] = [];
+      const seenIds = new Set<string>();
+      for (const rawId of selectedIds) {
+        if (typeof rawId !== 'string') return logInvalid('unknown_id');
+        const id = rawId.trim();
+        if (!promptIdToItem.has(id)) return logInvalid('unknown_id');
+        if (!seenIds.has(id)) {
+          seenIds.add(id);
+          normalizedIds.push(id);
+        }
       }
 
-      const outfit = candidates.filter(item => selectedIds.includes(item._id));
-      if (!compatible(outfit) || outfit.filter(item => item.category === 'headscarf').length > 1) {
+      if (normalizedIds.length < 2) return logInvalid('too_few');
+      if (anchorPromptId && !seenIds.has(anchorPromptId)) return logInvalid('missing_anchor');
+      if (typeof explanation !== 'string' || !explanation.trim()) return logInvalid('empty_explanation');
+
+      const outfit = normalizedIds.map(id => promptIdToItem.get(id)!);
+      if (!compatible(outfit)) {
         console.warn('outfit fallback:', 'incompatible');
         return fallback(anchor ?? outfit.find(isOnePiece));
       }
