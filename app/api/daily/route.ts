@@ -1,6 +1,7 @@
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { dayKey } from '@/lib/calendar';
+import { GeminiRpmError } from '@/lib/geminiGuard';
 import { connectDB } from '@/lib/mongodb';
 import { DailyLimitError } from '@/lib/usage';
 import { generateOutfit } from '@/lib/outfit';
@@ -13,19 +14,27 @@ export async function POST(request: Request) {
   const body = await request.json().catch(() => null);
   const refresh = body?.refresh === true;
   const day = dayKey();
+  const now = new Date();
+  const unlocked = { $or: [{ 'daily.lockUntil': null }, { 'daily.lockUntil': { $lte: now } }] };
+
   if (body?.lookupOnly === true) {
-    const cached = await User.findOne({ email, 'daily.day': day, 'daily.lockUntil': null }).select('daily');
-    if (!cached) return new Response(null, { status: 204 });
-    return Response.json(cached.daily);
+    const cached = await User.findOne({ email, 'daily.day': day, ...unlocked }).select('daily');
+    if (!cached?.daily) return new Response(null, { status: 204 });
+    return Response.json({
+      day: cached.daily.day,
+      ids: cached.daily.ids,
+      explanation: cached.daily.explanation,
+    });
   }
-  const lockUntil = new Date(Date.now() + 45_000);
+
+  const lockUntil = new Date(now.getTime() + 45_000);
   const owner = { email, 'daily.lockUntil': lockUntil };
 
   // Atomically claim generation across tabs and devices. An abandoned claim expires.
   const before = await User.findOneAndUpdate({
     email,
     ...(refresh ? {} : { 'daily.day': { $ne: day } }),
-    $or: [{ 'daily.lockUntil': null }, { 'daily.lockUntil': { $lte: new Date() } }],
+    ...unlocked,
   }, { $set: { 'daily.lockUntil': lockUntil } }, { returnDocument: 'before' }).select('daily');
 
   if (!before) {
@@ -53,7 +62,9 @@ export async function POST(request: Request) {
     }
     return Response.json({ error: 'Dolabın boş.' }, { status: 400 });
   } catch (error) {
-    if (error instanceof DailyLimitError) return error.response();
+    if (error instanceof DailyLimitError || error instanceof GeminiRpmError) {
+      return error.response();
+    }
     throw error;
   } finally {
     if (!completed) await User.updateOne(owner, { $unset: { 'daily.lockUntil': 1 } });

@@ -4,6 +4,25 @@ import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { posix } from 'node:path';
 import ts from 'typescript';
+import mongoose from 'mongoose';
+
+function stubGeminiGuardModels(t) {
+  const prevRpm = mongoose.models.RpmBucket;
+  const prevLock = mongoose.models.RequestLock;
+  mongoose.models.RpmBucket = {
+    findOneAndUpdate: async () => ({ count: 1 }),
+  };
+  mongoose.models.RequestLock = {
+    findOneAndUpdate: async (_filter, update) => ({ token: update.$set.token }),
+    deleteOne: async () => ({ deletedCount: 1 }),
+  };
+  t.after(() => {
+    if (prevRpm) mongoose.models.RpmBucket = prevRpm;
+    else delete mongoose.models.RpmBucket;
+    if (prevLock) mongoose.models.RequestLock = prevLock;
+    else delete mongoose.models.RequestLock;
+  });
+}
 
 const requirePackage = createRequire(import.meta.url);
 
@@ -109,6 +128,7 @@ function makeHarness({ onGenerate }) {
 }
 
 test('503 UNAVAILABLE retries with backoff+jitter and succeeds on 2nd retry with optional fallback model', async t => {
+  stubGeminiGuardModels(t);
   const realSetTimeout = globalThis.setTimeout;
   const delays = [];
   t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => {
@@ -140,6 +160,7 @@ test('503 UNAVAILABLE retries with backoff+jitter and succeeds on 2nd retry with
 });
 
 test('all retries failing with 503 returns 503, refunds user quota, and counts all global Gemini attempts', async t => {
+  stubGeminiGuardModels(t);
   const realSetTimeout = globalThis.setTimeout;
   t.mock.method(globalThis, 'setTimeout', (fn, _ms, ...args) => realSetTimeout(fn, 0, ...args));
   t.mock.method(console, 'error', () => {});
@@ -161,6 +182,7 @@ test('all retries failing with 503 returns 503, refunds user quota, and counts a
 });
 
 test('400 and 429 errors never retry and refund user quota', async t => {
+  stubGeminiGuardModels(t);
   const realSetTimeout = globalThis.setTimeout;
   const delays = [];
   t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => {

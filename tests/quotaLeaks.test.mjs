@@ -4,6 +4,25 @@ import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { posix } from 'node:path';
 import ts from 'typescript';
+import mongoose from 'mongoose';
+
+function stubGeminiGuardModels(t) {
+  const prevRpm = mongoose.models.RpmBucket;
+  const prevLock = mongoose.models.RequestLock;
+  mongoose.models.RpmBucket = {
+    findOneAndUpdate: async () => ({ count: 1 }),
+  };
+  mongoose.models.RequestLock = {
+    findOneAndUpdate: async (_filter, update) => ({ token: update.$set.token }),
+    deleteOne: async () => ({ deletedCount: 1 }),
+  };
+  t.after(() => {
+    if (prevRpm) mongoose.models.RpmBucket = prevRpm;
+    else delete mongoose.models.RpmBucket;
+    if (prevLock) mongoose.models.RequestLock = prevLock;
+    else delete mongoose.models.RequestLock;
+  });
+}
 
 const requirePackage = createRequire(import.meta.url);
 
@@ -62,7 +81,8 @@ test('daily route calls connectDB before querying User', async () => {
   assert.deepEqual(events, ['connectDB', 'findOne']);
 });
 
-test('shopping-check refunds user shoppingCheck quota on photo error, global limit, and signAnalysis error without touching GeminiUsage', async () => {
+test('shopping-check refunds user shoppingCheck quota on photo error, global limit, and signAnalysis error without touching GeminiUsage', async t => {
+  stubGeminiGuardModels(t);
   for (const mode of ['analyzeError', 'adviceDailyLimit', 'signError']) {
     let userCount = 0;
     let releaseCalls = 0;
@@ -262,7 +282,7 @@ test('generateOutfit refunds outfit and refresh usage when global 450 DailyLimit
     const { generateOutfit } = load('@/lib/outfit');
     const { DailyLimitError } = load('@/lib/usage');
     await assert.rejects(
-      generateOutfit(email, 'Günlük', undefined, { usage: usageKind }),
+      generateOutfit(email, 'Günlük', undefined, { usage: usageKind, checkRpm: async () => ({ ok: true }) }),
       err => err instanceof DailyLimitError,
     );
     assert.equal(releaseCalls, 1);
@@ -323,7 +343,10 @@ test('generateOutfit returns fallback, logs sanitized error info, and refunds us
   });
 
   const { generateOutfit } = load('@/lib/outfit');
-  const result = await generateOutfit(email, 'Günlük', undefined, { usage: 'outfit' });
+  const result = await generateOutfit(email, 'Günlük', undefined, {
+    usage: 'outfit',
+    checkRpm: async () => ({ ok: true }),
+  });
 
   assert.ok(result);
   assert.deepEqual(result.outfit.map(i => i._id), ['1', '2', '3']);
@@ -399,6 +422,7 @@ test('generateOutfit retries once on fast 503 and returns Gemini response withou
   const { generateOutfit } = load('@/lib/outfit');
   const result = await generateOutfit(email, 'Günlük', undefined, {
     usage: 'outfit',
+    checkRpm: async () => ({ ok: true }),
     now: () => clock,
     wait: async ms => {
       waits.push(ms);
@@ -477,6 +501,7 @@ test('generateOutfit skips retry and refunds usage when budget < 8000ms or error
     const { generateOutfit } = load('@/lib/outfit');
     const result = await generateOutfit(email, 'Günlük', undefined, {
       usage: 'outfit',
+      checkRpm: async () => ({ ok: true }),
       now: () => clock,
       wait: async ms => { waits.push(ms); },
     });

@@ -1,4 +1,5 @@
 import { DailyLimitError, releaseUsage, reserveUsage } from '@/lib/usage';
+import { checkGeminiRpm, GeminiRpmError, type RpmCheckResult } from '@/lib/geminiGuard';
 import { normalizeCategory, sortOutfitPieces } from '@/lib/categories';
 import { storedPhoto } from './cloudinary';
 import { Cloth } from '@/models/Cloth';
@@ -109,6 +110,7 @@ export async function generateOutfit(
     retryDelayMs = 600,
     wait = sleep,
     now = Date.now,
+    checkRpm = checkGeminiRpm,
   }: {
     previous?: string[];
     anchorClothId?: string;
@@ -117,6 +119,7 @@ export async function generateOutfit(
     retryDelayMs?: number;
     wait?: (ms: number) => Promise<void>;
     now?: () => number;
+    checkRpm?: () => Promise<RpmCheckResult>;
   } = {},
 ) {
   const clothes = await loadWardrobe(userEmail);
@@ -219,6 +222,22 @@ ${promptPrevious.length ? `Mümkünse önceki seçimden farklı parçalar kullan
   let lastError: unknown;
 
   for (let attempt = 0; attempt < 2; attempt++) {
+    let rpm: RpmCheckResult;
+    try {
+      rpm = await checkRpm();
+    } catch (error) {
+      if (usage !== 'automatic' && reservedDay) {
+        await releaseUsage(userEmail, usage, reservedDay);
+      }
+      throw error;
+    }
+    if (!rpm.ok) {
+      if (usage !== 'automatic' && reservedDay) {
+        await releaseUsage(userEmail, usage, reservedDay);
+      }
+      throw new GeminiRpmError(rpm.retryAfter);
+    }
+
     const remainingMs = deadline - now();
     const timeoutMs = Math.max(1_000, Math.min(attemptTimeoutMs, remainingMs));
     try {
@@ -271,7 +290,7 @@ ${promptPrevious.length ? `Mümkünse önceki seçimden farklı parçalar kullan
         explanation: explanation.trim(),
       };
     } catch (error) {
-      if (error instanceof DailyLimitError) {
+      if (error instanceof DailyLimitError || error instanceof GeminiRpmError) {
         if (usage !== 'automatic' && reservedDay) {
           await releaseUsage(userEmail, usage, reservedDay);
         }
@@ -280,6 +299,7 @@ ${promptPrevious.length ? `Mümkünse önceki seçimden farklı parçalar kullan
       lastError = error;
       const canRetry =
         attempt === 0 &&
+        geminiErrorInfo(error, apiKey, '').status !== 429 &&
         isTransientGeminiError(error, apiKey, '') &&
         deadline - now() - retryDelayMs >= retryMinRemainingMs;
       if (canRetry) {

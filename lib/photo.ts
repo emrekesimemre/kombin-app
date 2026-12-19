@@ -1,7 +1,8 @@
-import { Type, type Schema } from '@google/genai';
-import { generateJson, isTransientGeminiError, stringList } from '@/lib/gemini';
 import { categories, isCategory } from '@/lib/categories';
+import { geminiErrorInfo, generateJson, isTransientGeminiError, stringList } from '@/lib/gemini';
+import { checkGeminiRpm, GeminiRpmError, type RpmCheckResult } from '@/lib/geminiGuard';
 import { DailyLimitError } from '@/lib/usage';
+import { Type, type Schema } from '@google/genai';
 
 const listFields = ['colors', 'season', 'moods', 'tags'] as const;
 const analysisSchema: Schema = {
@@ -23,15 +24,22 @@ export type AnalyzePhotoOptions = {
   wait?: (ms: number) => Promise<void>;
   jitterMs?: () => number;
   maxTotalMs?: number;
+  checkRpm?: () => Promise<RpmCheckResult>;
 };
 
 export async function analyzePhoto(apiKey: string, image: RegExpExecArray, options?: AnalyzePhotoOptions) {
   const wait = options?.wait ?? sleep;
   const jitterMs = options?.jitterMs ?? (() => Math.floor(Math.random() * 250));
+  const checkRpm = options?.checkRpm ?? checkGeminiRpm;
   const deadline = Date.now() + (options?.maxTotalMs ?? 30_000);
   const fallbackModel = process.env.GEMINI_FALLBACK_MODEL?.trim();
 
   for (let attempt = 0; attempt <= retryBaseDelaysMs.length; attempt++) {
+    const rpm = await checkRpm();
+    if (!rpm.ok) {
+      throw new GeminiRpmError(rpm.retryAfter);
+    }
+
     const remaining = deadline - Date.now();
     const timeoutMs = Math.max(4_000, Math.min(12_000, remaining));
     const useFallback = attempt === retryBaseDelaysMs.length && Boolean(fallbackModel);
@@ -53,9 +61,10 @@ export async function analyzePhoto(apiKey: string, image: RegExpExecArray, optio
       if (!clean) throw new Error('Geçersiz analiz alanları');
       return clean;
     } catch (error) {
-      if (error instanceof DailyLimitError) throw error;
+      if (error instanceof DailyLimitError || error instanceof GeminiRpmError) throw error;
       const hasMoreAttempts = attempt < retryBaseDelaysMs.length;
-      if (!hasMoreAttempts || !isTransientGeminiError(error, apiKey, image[2])) {
+      const is429 = geminiErrorInfo(error, apiKey, image[2]).status === 429;
+      if (!hasMoreAttempts || is429 || !isTransientGeminiError(error, apiKey, image[2])) {
         throw error;
       }
       const delay = retryBaseDelaysMs[attempt] + jitterMs();

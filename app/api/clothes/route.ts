@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import { destroyPhoto, presentPhoto, storageReady, storedPhoto } from '@/lib/cloudinary';
 import { storeCloth } from '@/lib/storeCloth';
 import { DailyLimitError, releaseUsage, reserveUsage } from '@/lib/usage';
+import { acquirePhotoLock, GeminiRpmError, releasePhotoLock } from '@/lib/geminiGuard';
 import { NextResponse } from "next/server";
 import { connectDB } from "@/lib/mongodb";
 import { Cloth } from "@/models/Cloth";
@@ -57,19 +58,32 @@ export async function POST(req: Request) {
     }
 
     await connectDB();
-    const reservedDay = await reserveUsage(session.user.email, 'photo');
+
+    const lockToken = await acquirePhotoLock(session.user.email);
+    if (!lockToken) {
+      return NextResponse.json(
+        { error: 'Önceki fotoğraf hâlâ analiz ediliyor, birkaç saniye bekle.' },
+        { status: 409 },
+      );
+    }
+
+    let reservedDay: Awaited<ReturnType<typeof reserveUsage>> | undefined;
     let saved = false;
     try {
+      reservedDay = await reserveUsage(session.user.email, 'photo');
+
       let analysis;
       try {
         analysis = await analyzePhoto(apiKey, image);
       } catch (error) {
-        if (error instanceof DailyLimitError) throw error;
+        if (error instanceof DailyLimitError || error instanceof GeminiRpmError) throw error;
         const info = geminiErrorInfo(error, apiKey, image[2]);
         console.error('[clothes:POST] Gemini error:', JSON.stringify(info, null, 2));
         if (info.status === 429) {
-          return NextResponse.json({ error: 'Analiz kotası şu an dolu, biraz sonra tekrar dene.' },
-            { status: 429, headers: { 'Retry-After': '10' } });
+          return NextResponse.json(
+            { error: 'Analiz kotası şu an dolu, biraz sonra tekrar dene.' },
+            { status: 429, headers: { 'Retry-After': '20' } },
+          );
         }
         if (info.status === 503 || info.googleError?.status === 'UNAVAILABLE') {
           return NextResponse.json(
@@ -87,19 +101,30 @@ export async function POST(req: Request) {
       saved = true;
       return NextResponse.json({ success: true, data: newCloth });
     } finally {
-      if (!saved) {
-        try {
-          await releaseUsage(session.user.email, 'photo', reservedDay);
-        } catch (releaseError) {
+      const cleanup: Promise<unknown>[] = [
+        releasePhotoLock(session.user.email, lockToken).catch(lockError => {
           console.error(
-            '[clothes:POST] releaseUsage error:',
-            releaseError instanceof Error ? releaseError.name : 'Unknown',
+            '[clothes:POST] releasePhotoLock error:',
+            lockError instanceof Error ? lockError.name : 'Unknown',
           );
-        }
+        }),
+      ];
+      if (!saved && reservedDay !== undefined) {
+        cleanup.push(
+          releaseUsage(session.user.email, 'photo', reservedDay).catch(releaseError => {
+            console.error(
+              '[clothes:POST] releaseUsage error:',
+              releaseError instanceof Error ? releaseError.name : 'Unknown',
+            );
+          }),
+        );
       }
+      await Promise.allSettled(cleanup);
     }
   } catch (error) {
-    if (error instanceof DailyLimitError) return error.response();
+    if (error instanceof DailyLimitError || error instanceof GeminiRpmError) {
+      return error.response();
+    }
     console.error("Clothes POST error:", error instanceof Error ? error.name : "Unknown");
     return NextResponse.json(
       { error: "Kıyafet eklenemedi veya analiz edilemedi" },

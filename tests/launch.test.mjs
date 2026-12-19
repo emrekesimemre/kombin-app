@@ -4,6 +4,25 @@ import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { posix } from 'node:path';
 import ts from 'typescript';
+import mongoose from 'mongoose';
+
+function stubGeminiGuardModels(t) {
+  const prevRpm = mongoose.models.RpmBucket;
+  const prevLock = mongoose.models.RequestLock;
+  mongoose.models.RpmBucket = {
+    findOneAndUpdate: async () => ({ count: 1 }),
+  };
+  mongoose.models.RequestLock = {
+    findOneAndUpdate: async (_filter, update) => ({ token: update.$set.token }),
+    deleteOne: async () => ({ deletedCount: 1 }),
+  };
+  t.after(() => {
+    if (prevRpm) mongoose.models.RpmBucket = prevRpm;
+    else delete mongoose.models.RpmBucket;
+    if (prevLock) mongoose.models.RequestLock = prevLock;
+    else delete mongoose.models.RequestLock;
+  });
+}
 
 // Load the real TS handlers with in-memory stand-ins for external services.
 const requirePackage = createRequire(import.meta.url);
@@ -101,7 +120,8 @@ test('atomic Pacific counter enforces 450 and rolls over in winter and summer', 
   }
 });
 
-test('shopping counts two requests, no upload before purchase, proof binds owner, metadata and image', async () => {
+test('shopping counts two requests, no upload before purchase, proof binds owner, metadata and image', async t => {
+  stubGeminiGuardModels(t);
   let owner = email, requests = 0, reservations = 0, saves = 0;
   const load = fixture({
     'next-auth': { getServerSession: async () => ({ user: { email: owner } }) },
@@ -207,6 +227,7 @@ test('account deletion preserves retry data after a remote failure and accepts a
 });
 
 test('daily cap blocks Gemini and propagates through photo, shopping and outfit fallbacks', async t => {
+  stubGeminiGuardModels(t);
   let calls = 0;
   const load = fixture({
     'next-auth': { getServerSession: async () => ({ user: { email } }) },
