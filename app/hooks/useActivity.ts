@@ -1,3 +1,4 @@
+import type { CoveragePreference } from '@/lib/wearMode';
 import { useReload } from './useReload';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'react-toastify';
@@ -10,6 +11,7 @@ type Stats = {
   month: number;
   worn: string[];
   includeHeadscarf?: boolean;
+  coveragePreference?: CoveragePreference;
 };
 
 export function useActivity(applyWear: ReturnType<typeof useWardrobe>['applyWear'], profile: boolean) {
@@ -19,7 +21,7 @@ export function useActivity(applyWear: ReturnType<typeof useWardrobe>['applyWear
   const [error, setError] = useState(false);
   const [revision, setRevision] = useState(0);
   const [saving, setSaving] = useState(false);
-  const [savingHeadscarf, setSavingHeadscarf] = useState(false);
+  const [savingPreference, setSavingPreference] = useState(false);
 
   useEffect(() => {
     const tick = () => setNow(new Date());
@@ -88,26 +90,26 @@ export function useActivity(applyWear: ReturnType<typeof useWardrobe>['applyWear
     }
   }
 
-  async function updateIncludeHeadscarf(includeHeadscarf: boolean) {
-    if (savingHeadscarf) return;
-    const previousValue = stats?.includeHeadscarf;
-    setSavingHeadscarf(true);
-    setStats(previous => (previous ? { ...previous, includeHeadscarf } : previous));
+  async function updatePreference(change: { includeHeadscarf: boolean } | { coveragePreference: CoveragePreference }) {
+    if (savingPreference) return;
+    const previousValue = { includeHeadscarf: stats?.includeHeadscarf, coveragePreference: stats?.coveragePreference };
+    setSavingPreference(true);
+    setStats(previous => (previous ? { ...previous, ...change } : previous));
     try {
       const response = await fetch('/api/user', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ includeHeadscarf }),
+        body: JSON.stringify(change),
         signal: AbortSignal.timeout(15000),
       });
       if (!response.ok) throw new Error();
       const data = await response.json();
-      setStats(previous => (previous ? { ...previous, includeHeadscarf: Boolean(data.includeHeadscarf) } : previous));
+      setStats(previous => (previous ? { ...previous, includeHeadscarf: Boolean(data.includeHeadscarf), coveragePreference: data.coveragePreference } : previous));
     } catch {
-      setStats(previous => (previous ? { ...previous, includeHeadscarf: previousValue } : previous));
+      setStats(previous => (previous ? { ...previous, ...previousValue } : previous));
       toast.error('Tercih kaydedilemedi. Lütfen tekrar dene.');
     } finally {
-      setSavingHeadscarf(false);
+      setSavingPreference(false);
     }
   }
 
@@ -119,9 +121,9 @@ export function useActivity(applyWear: ReturnType<typeof useWardrobe>['applyWear
     error,
     retry,
     saving,
-    savingHeadscarf,
+    savingPreference,
     wear,
-    updateIncludeHeadscarf,
+    updatePreference,
   };
 }
 

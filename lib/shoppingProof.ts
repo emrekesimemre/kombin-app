@@ -7,8 +7,10 @@ function signature(email: string, image: string, analysis: Analysis, expires: nu
   const key = createHmac('sha256', secret).update('shopping-check:v1').digest();
   const digest = createHash('sha256').update(image).digest('hex');
   const { category, colors, season, moods, tags } = analysis;
-  return createHmac('sha256', key)
-    .update(JSON.stringify([email, digest, category, colors, season, moods, tags, expires])).digest();
+  const fields = [email, digest, category, colors, season, moods, tags, expires];
+  if (analysis.wearMode) fields.push(analysis.wearMode);
+  if (analysis.topLength) fields.push(analysis.topLength);
+  return createHmac('sha256', key).update(JSON.stringify(fields)).digest();
 }
 
 export function signAnalysis(email: string, image: string, analysis: Analysis) {

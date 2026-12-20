@@ -44,7 +44,7 @@ export function geminiErrorInfo(error: unknown, apiKey: string, imageData: strin
 
 export function isTransientGeminiError(error: unknown, apiKey = '', imageData = ''): boolean {
   if (!error || typeof error !== 'object') return false;
-  if ('name' in error && error.name === 'DailyLimitError') return false;
+  if ('name' in error && (error.name === 'DailyLimitError' || error.name === 'GeminiRpmError')) return false;
 
   const info = geminiErrorInfo(error, apiKey, imageData);
   if (typeof info.status === 'number') {

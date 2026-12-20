@@ -120,11 +120,23 @@ export default function ProfileTab({
             aria-checked={Boolean(activity.stats?.includeHeadscarf)}
             aria-labelledby="headscarf-pref-label"
             aria-describedby="headscarf-pref-desc"
-            disabled={!activity.stats || activity.savingHeadscarf}
-            onClick={() => activity.updateIncludeHeadscarf(!activity.stats?.includeHeadscarf)}
+            disabled={!activity.stats || activity.savingPreference}
+            onClick={() => activity.updatePreference({ includeHeadscarf: !activity.stats?.includeHeadscarf })}
           >
             <span className="toggle-thumb" aria-hidden="true" />
           </button>
+        </div>
+        <div>
+          <strong>Giyim tercihi</strong>
+          <div className="choices">
+            {(['standard', 'modest'] as const).map(coveragePreference => (
+              <button key={coveragePreference} disabled={!activity.stats || activity.savingPreference}
+                aria-pressed={(activity.stats?.coveragePreference ?? 'standard') === coveragePreference}
+                onClick={() => activity.updatePreference({ coveragePreference })}>
+                {coveragePreference === 'standard' ? 'Standart' : 'Uzun / Katmanlı'}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
       <div className="panel flow">

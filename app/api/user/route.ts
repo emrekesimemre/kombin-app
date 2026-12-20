@@ -1,3 +1,4 @@
+import type { CoveragePreference } from '@/lib/wearMode';
 import { destroyPhoto } from '@/lib/cloudinary';
 import mongoose from 'mongoose';
 import { getServerSession } from 'next-auth';
@@ -18,13 +19,14 @@ export async function GET() {
     Favorite.countDocuments({ userEmail }),
     Wear.countDocuments({ userEmail, day: { $gte: day.slice(0, 7) + '-01', $lte: day } }),
     Wear.distinct('outfit', { userEmail, day }),
-    User.findOne({ email: userEmail }).select('includeHeadscarf').lean<{ includeHeadscarf?: boolean } | null>(),
+    User.findOne({ email: userEmail }).select('includeHeadscarf coveragePreference').lean<{ includeHeadscarf?: boolean; coveragePreference?: CoveragePreference } | null>(),
   ]);
   return Response.json({
     day,
     favorites,
     month,
     worn,
+    coveragePreference: user?.coveragePreference ?? 'standard',
     includeHeadscarf: Boolean(user?.includeHeadscarf),
   });
 }
@@ -34,14 +36,15 @@ export async function PATCH(request: Request) {
   if (!userEmail) return Response.json({}, { status: 401 });
 
   const body = await request.json().catch(() => null);
-  const allowed = new Set(['includeHeadscarf']);
+  const allowed = new Set(['includeHeadscarf', 'coveragePreference']);
   if (
     !body ||
     typeof body !== 'object' ||
     Array.isArray(body) ||
     !Object.keys(body).length ||
     Object.keys(body).some(key => !allowed.has(key)) ||
-    typeof (body as { includeHeadscarf?: unknown }).includeHeadscarf !== 'boolean'
+    ('includeHeadscarf' in body && typeof body.includeHeadscarf !== 'boolean') ||
+    ('coveragePreference' in body && !['standard', 'modest'].includes(body.coveragePreference))
   ) {
     return Response.json({ error: 'Geçersiz tercih.' }, { status: 400 });
   }
@@ -50,12 +53,15 @@ export async function PATCH(request: Request) {
   await connectDB();
   const updated = await User.findOneAndUpdate(
     { email: userEmail },
-    { $set: { includeHeadscarf: (body as { includeHeadscarf: boolean }).includeHeadscarf } },
+    { $set: body },
     { returnDocument: 'after', runValidators: true },
-  ).select('includeHeadscarf').lean<{ includeHeadscarf?: boolean } | null>();
+  ).select('includeHeadscarf coveragePreference').lean<{ includeHeadscarf?: boolean; coveragePreference?: CoveragePreference } | null>();
 
   if (!updated) return Response.json({ error: 'Kullanıcı bulunamadı.' }, { status: 404 });
-  return Response.json({ includeHeadscarf: Boolean(updated.includeHeadscarf) });
+  return Response.json({
+    includeHeadscarf: Boolean(updated.includeHeadscarf),
+    coveragePreference: updated.coveragePreference ?? 'standard',
+  });
 }
 
 export async function DELETE() {

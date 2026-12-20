@@ -514,3 +514,102 @@ test('generateOutfit skips retry and refunds usage when budget < 8000ms or error
     assert.equal(count, 0);
   }
 });
+
+const routeMocks = {
+  'next-auth': { getServerSession: async () => ({ user: { email } }) },
+  '@/lib/auth': {},
+  '@/lib/mongodb': { connectDB: async () => {} },
+};
+
+test('parallel generate returns 409, validates inputs and releases only its own token', async t => {
+  stubGeminiGuardModels(t);
+  const entered = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  let owner;
+  mongoose.models.RequestLock.findOneAndUpdate = async ({ _id }, update) => {
+    assert.equal(_id, 'generate:' + email);
+    if (owner) throw Object.assign(new Error(), { code: 11000 });
+    owner = { _id, token: update.$set.token };
+    return owner;
+  };
+  mongoose.models.RequestLock.deleteOne = async filter => {
+    assert.deepEqual(filter, owner);
+    owner = undefined;
+  };
+  const load = fixture({
+    ...routeMocks,
+    '@/lib/outfit': { generateOutfit: async (...args) => {
+      entered.resolve(args);
+      return finish.promise;
+    } },
+  });
+  const { POST } = load('@/app/api/generate/route');
+  for (const weather of [null, [], { temp: '16' }, { condition: {} }, { temp: 500 }]) {
+    assert.equal((await post(POST, { mood: 'Davet', weather })).status, 400);
+  }
+  assert.equal((await post(POST, { mood: 'a'.repeat(161) })).status, 400);
+  const body = { mood: ' Davet ', weather: { temp: 16, condition: ' açık ', icon: 'x' } };
+  const first = post(POST, body);
+  assert.deepEqual((await entered.promise).slice(0, 3), [email, 'Davet', { temp: 16, condition: 'açık' }]);
+  assert.equal((await post(POST, body)).status, 409);
+  assert.ok(owner);
+  finish.resolve({ outfit: [] });
+  assert.equal((await first).status, 200);
+  assert.equal(owner, undefined);
+});
+
+test('RPM denial stops photo analysis, shopping returns local advice and busy photo returns 409', async t => {
+  stubGeminiGuardModels(t);
+  mongoose.models.RpmBucket.findOneAndUpdate = async () => ({ count: 13 });
+  let busy = false;
+  mongoose.models.RequestLock.findOneAndUpdate = async ({ _id }, update) => {
+    assert.equal(_id, 'photo:' + email);
+    return busy ? null : update.$set;
+  };
+  const load = fixture({
+    ...routeMocks,
+    '@/models/User': { User: { updateOne: async () => ({ matchedCount: 1 }) } },
+  });
+  const { GeminiRpmError, checkGeminiRpm } = load('@/lib/geminiGuard');
+  const { analyzePhoto, parsePhoto } = load('@/lib/photo');
+  const checkRpm = async () => ({ ok: false, retryAfter: 7 });
+  await assert.rejects(analyzePhoto('key', parsePhoto(image), { checkRpm }), GeminiRpmError);
+  assert.equal((await checkGeminiRpm()).ok, false);
+  const advice = await load('@/lib/shopping').shoppingAdvice('key', validAnalysis, [], new Map(), { checkRpm });
+  assert.ok(advice.summary);
+  assert.equal(advice.alternativeTip, '');
+  const { POST } = load('@/app/api/clothes/route');
+  const denied = await post(POST, { imageBase64: image });
+  assert.equal(denied.status, 429);
+  assert.ok(Number(denied.headers.get('retry-after')) > 0);
+  busy = true;
+  assert.equal((await post(POST, { imageBase64: image })).status, 409);
+});
+
+test('generate returns 429 at request 13 and refunds reserved user quota', async t => {
+  stubGeminiGuardModels(t);
+  let count = 11;
+  mongoose.models.RpmBucket.findOneAndUpdate = async () => ({ count: ++count });
+  const changes = [];
+  const load = fixture({
+    ...routeMocks,
+    '@/models/Cloth': { Cloth: { find: () => ({
+      select() { return this; }, sort() { return this; },
+      lean: async () => [validAnalysis, { ...validAnalysis, category: 'bottom' }]
+        .map((item, i) => ({ ...item, _id: String(i) })),
+    }) } },
+    '@/models/User': { User: {
+      findOne: () => ({ select: () => ({ lean: async () => ({}) }) }),
+      updateOne: async (_, update) => {
+        changes.push(Array.isArray(update) ? 1 : update.$inc['usage.outfit.count']);
+        return { matchedCount: 1 };
+      },
+    } },
+  });
+  assert.deepEqual(await load('@/lib/geminiGuard').checkGeminiRpm(), { ok: true });
+  const res = await post(load('@/app/api/generate/route').POST, { mood: 'Şık' });
+  assert.equal(res.status, 429);
+  assert.ok(Number(res.headers.get('Retry-After')) > 0);
+  assert.deepEqual(changes, [1, -1]);
+  assert.equal(count, 13);
+});

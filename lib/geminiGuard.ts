@@ -89,7 +89,10 @@ export async function checkGeminiRpm(): Promise<RpmCheckResult> {
 
 // analyzePhoto (en fazla 30 sn) + Cloudinary/DB kaydı için 50 sn kilit
 export async function acquirePhotoLock(email: string, ttlMs = 50_000): Promise<string | null> {
-  const _id = `photo:${email}`;
+  return acquireRequestLock(`photo:${email}`, ttlMs);
+}
+
+export async function acquireRequestLock(_id: string, ttlMs: number): Promise<string | null> {
   const now = new Date();
   const lockUntil = new Date(now.getTime() + ttlMs);
   const token = randomUUID();
@@ -108,5 +111,9 @@ export async function acquirePhotoLock(email: string, ttlMs = 50_000): Promise<s
 }
 
 export async function releasePhotoLock(email: string, token: string): Promise<void> {
-  await RequestLock.deleteOne({ _id: `photo:${email}`, token });
+  return releaseRequestLock(`photo:${email}`, token);
+}
+
+export async function releaseRequestLock(_id: string, token: string): Promise<void> {
+  await RequestLock.deleteOne({ _id, token });
 }

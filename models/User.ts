@@ -6,6 +6,7 @@ const UserSchema = new Schema({
   name: { type: String, required: true },
   email: { type: String, required: true, unique: true },
   password: String,
+  coveragePreference: { type: String, enum: ['standard', 'modest'], default: 'standard' },
   includeHeadscarf: { type: Boolean, default: false },
   usage: {
     photo: counter,

@@ -1,3 +1,4 @@
+import type { WearMode, TopLength } from '@/lib/wearMode';
 import type { Category } from '@/lib/categories';
 
 export type Tab = 'add' | 'generate' | 'wardrobe' | 'today' | 'profile';
@@ -10,6 +11,9 @@ export type ClothItem = {
   wearCount?: number;
   lastWornAt?: string;
   category: string;
+  description?: string;
+  wearMode?: WearMode;
+  topLength?: TopLength;
   colors?: string[];
   season?: string[];
   moods?: string[];
@@ -41,6 +45,8 @@ export type FavoriteItem = {
 };
 
 export type ClothChanges = {
+  wearMode?: WearMode | null;
+  topLength?: TopLength | null;
   category: Category;
   colors: string[];
   season: string[];

@@ -1,7 +1,7 @@
 import { Hand, Sparkles } from 'lucide-react';
 import type { GenerateMode } from './types';
 
-const moodSuggestions = ['Neşeli', 'Ciddi', 'Rahat', 'Enerjik', 'Şık'];
+const moodSuggestions = ['Neşeli', 'Ciddi', 'Rahat', 'Enerjik', 'Şık', 'Nişan', 'Düğün', 'Davet', 'İş Görüşmesi', 'Doğum Günü'];
 
 export function ModeSelector({ generateMode, onModeChange }: {
   generateMode: GenerateMode;
@@ -23,7 +23,7 @@ export function MoodSelector({ mood, onMoodChange }: { mood: string; onMoodChang
   return (
     <>
       <label>Nasıl hissediyorsun?
-        <input value={mood} onChange={event => onMoodChange(event.target.value)}
+        <input maxLength={160} value={mood} onChange={event => onMoodChange(event.target.value)}
           placeholder="Örn. rahat, sportif, şık" />
       </label>
       <div className="choices">

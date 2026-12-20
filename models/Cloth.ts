@@ -1,9 +1,12 @@
+import { topLengths, wearModes } from '../lib/wearMode';
 import { Schema, model, models } from 'mongoose';
 
 const ClothSchema = new Schema({
   userEmail: { type: String, required: true }, // <-- Kıyafeti kim eklediyse onun e-postası
   publicId: { type: String, required: true },
   category: String,
+  topLength: { type: String, enum: topLengths },
+  wearMode: { type: String, enum: wearModes },
   description: String,
   colors: [String],
   season: [String],

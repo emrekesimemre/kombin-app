@@ -39,7 +39,7 @@ export function useWardrobe(active: boolean, refreshFavorites: () => void) {
     if (!res.ok || !body.success || body.data?._id !== id) {
       throw new Error(body.error ?? 'Kıyafet güncellenemedi.');
     }
-    updateItems(items => items.map(item => item._id === id ? { ...item, ...body.data } : item));
+    updateItems(items => items.map(item => item._id === id ? { ...item, wearMode: undefined, topLength: undefined, ...body.data } : item));
     refreshFavorites();
     toast.success('Parça detayları güncellendi.');
   }

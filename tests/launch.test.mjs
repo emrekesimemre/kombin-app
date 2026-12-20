@@ -122,6 +122,7 @@ test('atomic Pacific counter enforces 450 and rolls over in winter and summer', 
 
 test('shopping counts two requests, no upload before purchase, proof binds owner, metadata and image', async t => {
   stubGeminiGuardModels(t);
+  const analysis = { category: 'top', colors: ['beyaz'], moods: [], season: ['yaz'], tags: ['gömlek'], topLength: 'regular' };
   let owner = email, requests = 0, reservations = 0, saves = 0;
   const load = fixture({
     'next-auth': { getServerSession: async () => ({ user: { email: owner } }) },
@@ -153,7 +154,15 @@ test('shopping counts two requests, no upload before purchase, proof binds owner
   assert.match(data.sampleOutfits[0][0].imageUrl, /^https:\/\/res.cloudinary.com/);
   const save = load('@/app/api/clothes/save-analyzed/route').POST;
   const payload = { imageUrl: image, analysis, proof: data.proof };
-  for (const changes of [{ proof: '' }, { analysis: { ...analysis, tags: [] } }, { imageUrl: image.replace('AAAANS', 'AAAAAS') }]) {
+  assert.equal(data.analysis.topLength, 'regular');
+  for (const changes of [
+    { proof: '' },
+    { analysis: { ...analysis, wearMode: 'top' } },
+    { analysis: { ...analysis, topLength: 'long' } },
+    { analysis: { ...analysis, topLength: undefined } },
+    { analysis: { ...analysis, tags: [] } },
+    { imageUrl: image.replace('AAAANS', 'AAAAAS') },
+  ]) {
     assert.equal((await post(save, { ...payload, ...changes })).status, 403);
   }
   owner = 'other@example.invalid';

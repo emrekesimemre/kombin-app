@@ -1,3 +1,4 @@
+import { isTopLength, isWearMode } from '@/lib/wearMode';
 import mongoose from 'mongoose';
 import { destroyPhoto, presentPhoto, storageReady, storedPhoto } from '@/lib/cloudinary';
 import { storeCloth } from '@/lib/storeCloth';
@@ -23,7 +24,7 @@ export async function GET() {
 
     await connectDB();
     const clothes = await Cloth.find({ userEmail: session.user.email, ...storedPhoto })
-      .select('_id publicId category colors season moods tags wearCount lastWornAt createdAt')
+      .select('_id publicId category wearMode topLength description colors season moods tags wearCount lastWornAt createdAt')
       .sort({ createdAt: -1 }).lean<Array<{ publicId: string }>>();
     return NextResponse.json({ success: true, data: clothes.map(presentPhoto) });
   } catch (error) {
@@ -192,13 +193,28 @@ export async function PATCH(req: Request) {
     }
 
     const fields = ['colors', 'season', 'tags'] as const;
-    const allowed = new Set(['id', 'category', ...fields]);
+    const allowed = new Set(['id', 'category', 'wearMode', 'topLength', ...fields]);
     if (!body || typeof body !== 'object' || Array.isArray(body) ||
         Object.keys(body).some(key => !allowed.has(key))) {
       return NextResponse.json({ error: 'Geçersiz düzenleme alanı.' }, { status: 400 });
     }
 
     const changes: Record<string, string | string[]> = {};
+    const unset: Record<string, 1> = {};
+    const topFields = ['wearMode', 'topLength'] as const;
+    const changingAwayFromTop = 'category' in body && body.category !== 'top';
+    for (const field of topFields) {
+      const value = body[field];
+      if (value === null || (changingAwayFromTop && value === undefined)) {
+        unset[field] = 1;
+      } else if (value !== undefined) {
+        const valid = field === 'wearMode' ? isWearMode(value) : isTopLength(value);
+        if (changingAwayFromTop || !valid) {
+          return NextResponse.json({ error: 'Geçersiz kullanım biçimi veya boy.' }, { status: 400 });
+        }
+        changes[field] = value;
+      }
+    }
     if ('category' in body) {
       if (!isCategory(body.category)) {
         return NextResponse.json({ error: 'Geçerli bir kategori seç.' }, { status: 400 });
@@ -214,16 +230,17 @@ export async function PATCH(req: Request) {
       }
       changes[field] = [...new Set(values.map((value: string) => value.trim()))];
     }
-    if (!Object.keys(changes).length) {
+    if (!Object.keys(changes).length && !Object.keys(unset).length) {
       return NextResponse.json({ error: 'Güncellenecek alan bulunamadı.' }, { status: 400 });
     }
 
     await connectDB();
+    const topOnly = !body.category && topFields.some(field => field in changes);
     const updated = await Cloth.findOneAndUpdate(
-      { _id: id, userEmail: session.user.email },
-      { $set: changes },
+      { _id: id, userEmail: session.user.email, ...(topOnly ? { category: 'top' } : {}) },
+      { $set: changes, $unset: unset },
       { returnDocument: 'after', runValidators: true },
-    ).select('_id category colors season tags');
+    ).select('_id category wearMode topLength description colors season tags');
     if (!updated) {
       return NextResponse.json({ error: 'Kıyafet bulunamadı.' }, { status: 404 });
     }

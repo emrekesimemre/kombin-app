@@ -1,8 +1,9 @@
+import { pieceLabel } from '@/lib/wearMode';
 import { CollageButton } from '../CollageExportModal';
 import { WearButton } from './WearButton';
 import type { Activity } from '@/app/hooks/useActivity';
 import { Heart } from 'lucide-react';
-import { categoryName, sortOutfitPieces } from '@/lib/categories';
+import { sortOutfitPieces } from '@/lib/categories';
 import { ClothImage } from './ClothImage';
 import type { ClothItem, OutfitResult } from './types';
 
@@ -20,7 +21,7 @@ export function OutfitCard({ mood, outfitResult, clothes, onSaveFavorite, activi
       <p>{outfitResult.explanation}</p>
       <div className={pieces.length === 4 ? 'pieces grid-two' : 'pieces'}>
         {pieces.map(cloth => {
-          const label = categoryName(cloth.category);
+          const label = pieceLabel(cloth);
           return (
             <figure key={cloth._id}>
               <ClothImage src={cloth.imageUrl} alt={label} />

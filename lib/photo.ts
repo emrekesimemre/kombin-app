@@ -1,3 +1,4 @@
+import { isTopLength, topLengths, isWearMode, normalizeTag, wearModes } from './wearMode';
 import { categories, isCategory } from '@/lib/categories';
 import { geminiErrorInfo, generateJson, isTransientGeminiError, stringList } from '@/lib/gemini';
 import { checkGeminiRpm, GeminiRpmError, type RpmCheckResult } from '@/lib/geminiGuard';
@@ -10,6 +11,8 @@ const analysisSchema: Schema = {
   required: ['category', ...listFields],
   properties: {
     category: { type: Type.STRING, enum: categories.map(({ id }) => id) },
+    topLength: { type: Type.STRING, enum: [...topLengths] },
+    wearMode: { type: Type.STRING, enum: [...wearModes] },
     colors: stringList,
     season: stringList,
     moods: stringList,
@@ -47,7 +50,18 @@ export async function analyzePhoto(apiKey: string, image: RegExpExecArray, optio
       const analysis = await generateJson(
         apiKey,
         [
-          { text: 'Kıyafeti analiz et. Kategoriyi şemadan seç. Renkleri, mevsimleri, uygun ruh hallerini ve kısa stil etiketlerini Türkçe yaz. Elbise veya tulumu top olarak sınıflandır ve tags dizisine mutlaka elbise veya tulum etiketini ekle. Şal, eşarp, başörtüsü, yazma ve tülbent gibi başörtülerini (düz zeminde açık serili çekilmiş olsa bile) accessory veya top yerine headscarf olarak sınıflandır ve tags dizisine uygun türü (şal, eşarp, yazma vb.) ekle. Kalın kışlık boyun atkılarını ise accessory olarak bırak.' },
+          { text: `Kıyafeti analiz et.
+Kategoriyi şemadan seç.
+Renkleri, mevsimleri, uygun ruh hallerini ve kısa stil etiketlerini Türkçe yaz.
+Elbise veya tulumu top olarak sınıflandır ve tags dizisine mutlaka elbise veya tulum etiketini ekle.
+Tunikleri ve kavisli etek uçlu veya yan yırtmaçlı uzun gömlekleri gömlek elbise olarak değil, tunik veya uzun gömlek olarak etiketle.
+Tunik için wearMode top, uzun veya abiye elbise ve tulum için one_piece, kısa kot elbise ve iki türlü giyilebilen gömlek elbise için layerable yaz.
+Normal üstlerde (gömlek, bluz, kazak, tişört) wearMode alanını boş bırak ve topLength tahmin et (short, regular, long).
+Etek ucunu kol manşetleriyle karşılaştır. Manşet hizasında biten gömlek short veya regular, kalçanın belirgin şekilde altına inen üst long olur.
+Kısa veya normal üstü uzun ya da tunik olarak etiketleme. top dışındaki kategorilerde topLength ve wearMode verme.
+Elbise, etek, tunik ve gömlek elbiselerde görünen boy ve kesimi ayrı tags değerlerine yaz (mini, kısa, diz üstü, midi, uzun, tunik, gömlek elbise).
+Şal, eşarp, başörtüsü, yazma ve tülbent gibi başörtülerini (düz zeminde açık serili çekilmiş olsa bile) accessory veya top yerine headscarf olarak sınıflandır ve tags dizisine uygun türü (şal, eşarp, yazma vb.) ekle.
+Kalın kışlık boyun atkılarını ise accessory olarak bırak.` },
           { inlineData: { mimeType: image[1].toLowerCase(), data: image[2] } },
         ],
         analysisSchema,
@@ -87,9 +101,11 @@ export function cleanAnalysis(input: unknown) {
     const values = data[key];
     if (!Array.isArray(values) || values.length > 30 ||
         !values.every(value => typeof value === 'string' && value.trim() && value.length <= 80)) return null;
-    lists[key] = [...new Set(values.map((value: string) => value.trim()))];
+    lists[key] = [...new Set(values.map((value: string) => key === 'tags' ? normalizeTag(value) : value.trim()))];
   }
-  return { category: data.category, ...lists };
+  const mode = data.category === 'top' && isWearMode(data.wearMode) ? { wearMode: data.wearMode } : {};
+  if (data.topLength !== undefined && (data.category !== 'top' || !isTopLength(data.topLength))) return null;
+  return { category: data.category, ...mode, ...(data.topLength ? { topLength: data.topLength } : {}), ...lists };
 }
 
 export type Analysis = NonNullable<ReturnType<typeof cleanAnalysis>>;

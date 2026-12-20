@@ -230,7 +230,7 @@ test('shopping evaluateShopping treats headscarf independently from accessory', 
 });
 
 test('GET and PATCH /api/user read and validate includeHeadscarf preference', async () => {
-  let savedPref = false;
+  const savedPref = { includeHeadscarf: false };
   const load = fixture({
     'next-auth': { getServerSession: async () => ({ user: { email } }) },
     '@/lib/auth': {},
@@ -242,14 +242,13 @@ test('GET and PATCH /api/user read and validate includeHeadscarf preference', as
       User: {
         findOne: () => ({
           select: () => ({
-            lean: async () => ({ includeHeadscarf: savedPref }),
+            lean: async () => ({ ...savedPref }),
           }),
         }),
         findOneAndUpdate: (_filter, update) => ({
           select: () => ({
             lean: async () => {
-              savedPref = update.$set.includeHeadscarf;
-              return { includeHeadscarf: savedPref };
+              return Object.assign(savedPref, update.$set);
             },
           }),
         }),
@@ -262,6 +261,12 @@ test('GET and PATCH /api/user read and validate includeHeadscarf preference', as
 
   const initial = await (await GET()).json();
   assert.equal(initial.includeHeadscarf, false);
+  assert.equal(initial.coveragePreference, 'standard');
+  for (const coveragePreference of [true, null, 'long', ['modest']]) {
+    assert.equal((await patch({ coveragePreference })).status, 400);
+  }
+  assert.deepEqual(await (await patch({ coveragePreference: 'modest' })).json(),
+    { includeHeadscarf: false, coveragePreference: 'modest' });
 
   for (const invalid of [{}, { includeHeadscarf: 'true' }, { includeHeadscarf: true, extra: 1 }, ['a']]) {
     assert.equal((await patch(invalid)).status, 400);
@@ -269,10 +274,13 @@ test('GET and PATCH /api/user read and validate includeHeadscarf preference', as
 
   const okRes = await patch({ includeHeadscarf: true });
   assert.equal(okRes.status, 200);
-  assert.deepEqual(await okRes.json(), { includeHeadscarf: true });
+  assert.deepEqual(await okRes.json(), { includeHeadscarf: true, coveragePreference: 'modest' });
+  assert.equal((await (await GET()).json()).coveragePreference, 'modest');
+  assert.equal((await patch({ coveragePreference: 'standard' })).status, 200);
 
   const after = await (await GET()).json();
   assert.equal(after.includeHeadscarf, true);
+  assert.equal(after.coveragePreference, 'standard');
 });
 
 test('generateOutfit enforces top/bottom base pieces, allows missing bottom or one-piece, excludes other headscarves on headscarf anchor, and sorts pieces', async t => {
@@ -517,4 +525,178 @@ test('generateOutfit uses short prompt IDs, filters previous, normalizes selecte
   } finally {
     process.env.GEMINI_API_KEY = prevKey;
   }
+});
+
+test('legacy cuts, explicit overrides and Turkish tags', () => {
+  const load = fixture();
+  const { resolveWearMode, pieceLabel } = load('@/lib/wearMode');
+  const shirt = makePiece('1', 'top', { tags: ['elbise'], description: 'Kavisli etek uçlu uzun gömlek' });
+  assert.equal(pieceLabel(shirt), 'Tunik');
+  assert.equal(resolveWearMode({ ...shirt, wearMode: 'one_piece' }), 'one_piece');
+  assert.equal(pieceLabel({ ...shirt, description: 'kısa kot elbise' }), 'Tunik / Elbise');
+  const clean = load('@/lib/photo').cleanAnalysis({ ...shirt, tags: ['tunika', 'tunik'], wearMode: 'top' });
+  assert.deepEqual(clean.tags, ['tunik']);
+  assert.equal(clean.wearMode, 'top');
+});
+
+test('wearMode, optional shoes, Istanbul seasons and refunds for unusable selections', async t => {
+  const key = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = 'mock';
+  t.after(() => {
+    if (key === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = key;
+  });
+  const top = makePiece('1', 'top', { tags: ['elbise'] });
+  const items = [top, makePiece('2', 'headscarf'), makePiece('3', 'bottom')];
+  const prefs = { includeHeadscarf: true };
+  let prompt, refunds = 0;
+  const answer = { selectedIds: ['p1', 'p2'], explanation: 'İpek eşarp görünümü tamamlıyor.' };
+  const load = fixture({
+    '@/models/User': { User: {
+      findOne: () => ({ select: () => ({ lean: async () => prefs }) }),
+      updateOne: async (_, update) => {
+        if (update.$inc) refunds++;
+        return { matchedCount: 1 };
+      },
+    } },
+    '@/models/Cloth': { Cloth: { find: () => ({
+      select() { return this; }, sort() { return this; }, lean: async () => items,
+    }) } },
+    '@/lib/gemini': { generateJson: async (_, parts) => { prompt = parts[0].text; return answer; } },
+  });
+  const { generateOutfit } = load('@/lib/outfit');
+  const run = (month = 11) => generateOutfit(email, 'Davet', { temp: 16, condition: 'açık' }, {
+    now: () => Date.UTC(2026, month, 5), checkRpm: async () => ({ ok: true }),
+  });
+  for (const coveragePreference of ['standard', 'modest']) {
+    prefs.coveragePreference = coveragePreference;
+    for (const wearMode of ['top', 'one_piece', 'layerable']) {
+      top.wearMode = wearMode;
+      const required = wearMode === 'top' || (wearMode === 'layerable' && coveragePreference === 'modest');
+      const result = await run();
+      assert.equal(result.outfit.some(item => item.category === 'bottom'), required);
+      if (!required) assert.equal(result.explanation, answer.explanation);
+      assert.doesNotMatch(prompt, /shoes|ayakkabı/i);
+      assert.match(prompt, /Aralık 2026.*kış/);
+    }
+  }
+  assert.equal(refunds, 3);
+  items.pop();
+  assert.match((await run()).explanation, /uygun bir alt/);
+  items.push(makePiece('4', 'shoes'));
+  top.wearMode = 'one_piece';
+  await run(6);
+  assert.match(prompt, /Temmuz 2026.*yaz/);
+  assert.match(prompt, /Tek parça dahil.*shoes/);
+  items.push(makePiece('5', 'bottom'));
+  answer.selectedIds = ['p1', 'p4'];
+  assert.equal((await run()).outfit.some(item => item.category === 'bottom'), false);
+  answer.selectedIds = ['unknown'];
+  await run();
+  answer.selectedIds = ['p1', 'p2'];
+  answer.explanation = 'Sistem kuralları gereği';
+  assert.doesNotMatch((await run()).explanation, /Sistem/);
+  assert.equal(refunds, 6);
+});
+
+test('Turkish casing, tunic cuts and long shirt dresses', () => {
+  const { resolveWearMode, pieceLabel } = fixture()('@/lib/wearMode');
+  const piece = description => ({ category: 'top', description });
+  for (const length of ['KISA', 'MİNİ', 'MINI']) {
+    assert.equal(resolveWearMode(piece(length + ' ELBİSE')), 'layerable');
+  }
+  for (const cut of ['kavisli yaka', 'küçük yırtmaç']) {
+    assert.equal(pieceLabel({ ...piece(cut + ' bluz'), wearMode: 'top' }), 'Üst');
+  }
+  assert.equal(pieceLabel(piece('YAN YIRTMAÇLI UZUN GÖMLEK')), 'Tunik');
+  const { isLongTop } = fixture()('@/lib/wearMode');
+  assert.equal(isLongTop({ ...piece(''), tags: ['elbise', 'uzun'] }), true);
+  assert.equal(isLongTop({ ...piece('uzun kollu bluz') }), false);
+  const dress = piece('YAN YIRTMAÇLI UZUN GÖMLEK ELBİSE');
+  assert.equal(resolveWearMode(dress), 'one_piece');
+  assert.equal(resolveWearMode({ ...dress, wearMode: 'layerable' }), 'layerable');
+  assert.equal(resolveWearMode({ ...dress, tags: ['tunik'] }), 'top');
+});
+
+test('topLength validation, clearing and category changes in photo and PATCH', async () => {
+  const id = '123456789012345678901234';
+  const writes = [];
+  const load = fixture({
+    'next-auth': { getServerSession: async () => ({ user: { email } }) },
+    '@/lib/auth': {}, '@/lib/mongodb': { connectDB: async () => {} },
+    '@/models/Cloth': { Cloth: { findOneAndUpdate: (filter, update) => {
+      writes.push({ filter, update });
+      return { select: async () => ({ _id: id, ...update.$set }) };
+    } } },
+  });
+  const { cleanAnalysis } = load('@/lib/photo');
+  const { PATCH } = load('@/app/api/clothes/route');
+  const patch = body => PATCH(new Request('https://example.invalid', {
+    method: 'PATCH', body: JSON.stringify({ id, ...body }),
+  }));
+  const top = makePiece(id, 'top');
+  assert.equal(cleanAnalysis(top).topLength, undefined);
+  for (const topLength of ['short', 'regular', 'long']) {
+    assert.equal(cleanAnalysis({ ...top, topLength }).topLength, topLength);
+    assert.equal((await patch({ topLength })).status, 200);
+    assert.equal(writes.at(-1).update.$set.topLength, topLength);
+    assert.deepEqual(writes.at(-1).filter, { _id: id, userEmail: email, category: 'top' });
+  }
+  for (const invalid of [{ topLength: 'tall' }, { topLength: 1 }, { category: 'bottom', topLength: 'long' }]) {
+    assert.equal(cleanAnalysis({ ...top, ...invalid }), null);
+    assert.equal((await patch(invalid)).status, 400);
+  }
+  assert.equal(writes.length, 3);
+  for (const body of [{ category: 'top', wearMode: null, topLength: null }, { category: 'bottom' }]) {
+    assert.equal((await patch(body)).status, 200);
+    assert.deepEqual(writes.at(-1).update.$unset, { wearMode: 1, topLength: 1 });
+  }
+});
+
+test('modest prioritizes length on special days, respects anchors and layers shorter tops', async t => {
+  const key = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = 'mock';
+  t.after(() => {
+    if (key === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = key;
+  });
+  const items = [
+    makePiece('short', 'top', { topLength: 'short' }),
+    makePiece('pants', 'bottom'),
+    makePiece('coat', 'outerwear'),
+    makePiece('long', 'top', { topLength: 'long' }),
+  ];
+  let prompt;
+  const prefs = { coveragePreference: 'modest' };
+  let explanation = 'Gömleği pantolonla tamamlayabilirsin.';
+  const load = fixture({
+    '@/models/User': { User: { findOne: () => ({ select: () => ({ lean: async () => prefs }) }) } },
+    '@/models/Cloth': { Cloth: { find: () => ({
+      select() { return this; }, sort() { return this; }, lean: async () => items,
+    }) } },
+    '@/lib/gemini': { generateJson: async (_, parts) => {
+      prompt = parts[0].text;
+      return { selectedIds: ['p1', 'p2'], explanation };
+    } },
+  });
+  const run = anchorClothId => load('@/lib/outfit').generateOutfit(email, 'Doğum Günü', undefined, {
+    usage: 'automatic', anchorClothId, checkRpm: async () => ({ ok: true }),
+  });
+  assert.equal((await run()).outfit[0]._id, 'long');
+  assert.match(prompt, /Türkçe karakterleri.*ç, ğ, ı, İ, ö, ş, ü.*ASCII/);
+  assert.match(prompt, /"topLength":"long"/);
+  assert.match(prompt, /özel günlerde de önceliklidir/);
+  assert.deepEqual((await run('short')).outfit.map(item => item._id), ['short', 'coat', 'pants']);
+  items.pop();
+  for (const length of ['short', 'regular', undefined]) {
+    items[0].topLength = length;
+    assert.ok((await run()).outfit.some(item => item._id === 'coat'));
+  }
+  items.pop();
+  assert.match((await run()).explanation, /dış giyim parçası bulamadım/);
+  prefs.coveragePreference = 'standard';
+  assert.doesNotMatch((await run()).explanation, /dış giyim/);
+  items[0].topLength = 'short';
+  explanation = 'Uzun gömleği pantolonla tamamlayabilirsin.';
+  assert.doesNotMatch((await run()).explanation, /Uzun gömleği/);
 });

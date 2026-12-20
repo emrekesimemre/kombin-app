@@ -1,3 +1,4 @@
+import { pieceLabel } from '@/lib/wearMode';
 import { useState } from 'react';
 import { WardrobeSkeleton } from '../Skeleton';
 import { ClothDetailSheet } from './ClothDetailSheet';
@@ -7,7 +8,7 @@ import { Trash2 } from 'lucide-react';
 import { Categories } from './Categories';
 import { LoadError } from './LoadError';
 import { OnboardingCard } from './OnboardingCard';
-import { categoryName, normalizeCategory, type CategoryFilter } from '@/lib/categories';
+import { normalizeCategory, type CategoryFilter } from '@/lib/categories';
 import type { ClothChanges, ClothItem } from './types';
 
 type WardrobeTabProps = {
@@ -43,7 +44,7 @@ export default function WardrobeTab({
       item.tags?.some((tag) => tag.toLocaleLowerCase('tr').includes(searchLower)) ||
       item.colors?.some((color) => color.toLocaleLowerCase('tr').includes(searchLower)) ||
       item.category?.toLowerCase().includes(searchLower) ||
-      categoryName(item.category).toLocaleLowerCase('tr').includes(searchLower);
+      pieceLabel(item).toLocaleLowerCase('tr').includes(searchLower);
 
     return matchCategory && (!searchLower || Boolean(matchSearch));
   });
@@ -63,8 +64,8 @@ export default function WardrobeTab({
           {filtered.map(item => (
             <figure key={item._id}>
               <button className="cloth-open" aria-haspopup="dialog" onClick={() => setDetail(item)}>
-                <ClothImage src={item.imageUrl} alt={categoryName(item.category)} />
-                <span>{categoryName(item.category)}</span>
+                <ClothImage src={item.imageUrl} alt={pieceLabel(item)} />
+                <span>{pieceLabel(item)}</span>
               </button>
               <button className="corner" aria-label="Kıyafeti sil" aria-haspopup="dialog" onClick={() => setDeleting(item._id)}>
                 <Trash2 size={16} />

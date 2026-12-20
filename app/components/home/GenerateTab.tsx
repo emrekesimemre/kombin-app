@@ -1,5 +1,5 @@
+import { pieceLabel } from '@/lib/wearMode';
 import { ClothImage } from './ClothImage';
-import { categoryName } from '@/lib/categories';
 import type { Activity } from '@/app/hooks/useActivity';
 import { OutfitSkeleton, WardrobeSkeleton } from '../Skeleton';
 import { LoaderCircle, Lock, Unlock, Plus, Shirt, Sparkles } from 'lucide-react';
@@ -47,10 +47,10 @@ export default function GenerateTab({ wardrobe, outfit, weather, activity, isSav
         <>
           {ready && anchor && (
             <div className="panel row fixed-piece">
-              <ClothImage src={anchor.imageUrl} alt={categoryName(anchor.category)} />
+              <ClothImage src={anchor.imageUrl} alt={pieceLabel(anchor)} />
               <div>
                 <strong><Lock size={14} />Sabit Parça</strong>
-                <p className="muted">{anchor.tags?.[0] || categoryName(anchor.category)}</p>
+                <p className="muted">{pieceLabel(anchor)}</p>
               </div>
               <button className="secondary" onClick={() => setAnchor()}><Unlock />Kilidi kaldır</button>
             </div>

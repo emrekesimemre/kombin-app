@@ -46,7 +46,7 @@ export function useOutfit({ clothes, weather, saveFavorite, onManualSaved }: Opt
 
   async function generate() {
     if (!mood.trim() || !clothes.length) return;
-    request.current?.abort();
+    if (request.current && !request.current.signal.aborted) return;
     const controller = new AbortController();
     request.current = controller;
     setIsGenerating(true);
@@ -68,6 +68,7 @@ export function useOutfit({ clothes, weather, saveFavorite, onManualSaved }: Opt
     } catch {
       if (!controller.signal.aborted) toast.error('Kombin oluşturulamadı. Lütfen tekrar dene.');
     } finally {
+      if (request.current === controller) request.current = null;
       if (!controller.signal.aborted) setIsGenerating(false);
     }
   }
