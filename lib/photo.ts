@@ -54,6 +54,7 @@ export async function analyzePhoto(apiKey: string, image: RegExpExecArray, optio
 Kategoriyi şemadan seç.
 Renkleri, mevsimleri, uygun ruh hallerini ve kısa stil etiketlerini Türkçe yaz.
 Elbise veya tulumu top olarak sınıflandır ve tags dizisine mutlaka elbise veya tulum etiketini ekle.
+Önü açık çekilmiş veya içinde tişört görünen denim gömlekleri "ceket" yerine "denim gömlek" veya "kot gömlek" olarak tanımla.
 Tunikleri ve kavisli etek uçlu veya yan yırtmaçlı uzun gömlekleri gömlek elbise olarak değil, tunik veya uzun gömlek olarak etiketle.
 Tunik için wearMode top, uzun veya abiye elbise ve tulum için one_piece, kısa kot elbise ve iki türlü giyilebilen gömlek elbise için layerable yaz.
 Normal üstlerde (gömlek, bluz, kazak, tişört) wearMode alanını boş bırak ve topLength tahmin et (short, regular, long).

@@ -581,6 +581,16 @@ test('wearMode, optional shoes, Istanbul seasons and refunds for unusable select
     }
   }
   assert.equal(refunds, 3);
+  items.push(makePiece('long', 'top', { topLength: 'long' }));
+  for (const details of [{ tags: ['tulum'] }, { tags: ['abiye elbise'] }, { wearMode: 'one_piece' }]) {
+    items[0] = makePiece('single', 'top', details);
+    const result = await run();
+    assert.equal(result.outfit[0]._id, 'single');
+    assert.equal(result.explanation, answer.explanation);
+  }
+  assert.equal(refunds, 3);
+  items[0] = top;
+  items.pop();
   items.pop();
   assert.match((await run()).explanation, /uygun bir alt/);
   items.push(makePiece('4', 'shoes'));
@@ -612,6 +622,7 @@ test('Turkish casing, tunic cuts and long shirt dresses', () => {
   const { isLongTop } = fixture()('@/lib/wearMode');
   assert.equal(isLongTop({ ...piece(''), tags: ['elbise', 'uzun'] }), true);
   assert.equal(isLongTop({ ...piece('uzun kollu bluz') }), false);
+  assert.equal(isLongTop({ ...piece('tunik'), category: 'üst' }), true);
   const dress = piece('YAN YIRTMAÇLI UZUN GÖMLEK ELBİSE');
   assert.equal(resolveWearMode(dress), 'one_piece');
   assert.equal(resolveWearMode({ ...dress, wearMode: 'layerable' }), 'layerable');
@@ -647,13 +658,19 @@ test('topLength validation, clearing and category changes in photo and PATCH', a
     assert.equal((await patch(invalid)).status, 400);
   }
   assert.equal(writes.length, 3);
+  const tagsResponse = await patch({ tags: ['tunika', 'tunik'] });
+  assert.deepEqual((await tagsResponse.json()).data.tags, ['tunik']);
+  assert.deepEqual(writes.at(-1).update, { $set: { tags: ['tunik'] } });
+  assert.equal((await patch({ topLength: null })).status, 200);
+  assert.deepEqual(writes.at(-1).update, { $unset: { topLength: 1 } });
+  assert.equal(writes.at(-1).filter.category, 'top');
   for (const body of [{ category: 'top', wearMode: null, topLength: null }, { category: 'bottom' }]) {
     assert.equal((await patch(body)).status, 200);
     assert.deepEqual(writes.at(-1).update.$unset, { wearMode: 1, topLength: 1 });
   }
 });
 
-test('modest prioritizes length on special days, respects anchors and layers shorter tops', async t => {
+test('modest prioritizes length on special days, preserves anchored tops and only adds suitable layers in fallback', async t => {
   const key = process.env.GEMINI_API_KEY;
   process.env.GEMINI_API_KEY = 'mock';
   t.after(() => {
@@ -663,7 +680,7 @@ test('modest prioritizes length on special days, respects anchors and layers sho
   const items = [
     makePiece('short', 'top', { topLength: 'short' }),
     makePiece('pants', 'bottom'),
-    makePiece('coat', 'outerwear'),
+    makePiece('coat', 'outerwear', { season: ['KIŞ'] }),
     makePiece('long', 'top', { topLength: 'long' }),
   ];
   let prompt;
@@ -679,24 +696,54 @@ test('modest prioritizes length on special days, respects anchors and layers sho
       return { selectedIds: ['p1', 'p2'], explanation };
     } },
   });
-  const run = anchorClothId => load('@/lib/outfit').generateOutfit(email, 'Doğum Günü', undefined, {
+  const run = anchorClothId => load('@/lib/outfit').generateOutfit(email, 'Doğum Günü', { temp: 12 }, {
+    now: () => Date.UTC(2026, 11, 15),
     usage: 'automatic', anchorClothId, checkRpm: async () => ({ ok: true }),
   });
   assert.equal((await run()).outfit[0]._id, 'long');
   assert.match(prompt, /Türkçe karakterleri.*ç, ğ, ı, İ, ö, ş, ü.*ASCII/);
   assert.match(prompt, /"topLength":"long"/);
   assert.match(prompt, /özel günlerde de önceliklidir/);
-  assert.deepEqual((await run('short')).outfit.map(item => item._id), ['short', 'coat', 'pants']);
+  for (const length of ['short', 'regular']) {
+    items[0].topLength = length;
+    const anchored = await run('short');
+    assert.deepEqual(anchored.outfit.map(item => item._id), ['short', 'pants']);
+    assert.ok(anchored.explanation.startsWith(explanation));
+    assert.match(anchored.explanation, /uyumlu uzun bir katman/);
+  }
   items.pop();
   for (const length of ['short', 'regular', undefined]) {
     items[0].topLength = length;
-    assert.ok((await run()).outfit.some(item => item._id === 'coat'));
+    assert.deepEqual((await run()).outfit.map(item => item._id), ['short', 'pants']);
   }
+  delete process.env.GEMINI_API_KEY;
+  assert.deepEqual((await run()).outfit.map(item => item._id), ['short', 'coat', 'pants']);
+  for (const details of [
+    { season: ['ilkbahar', 'sonbahar'], tags: ['kolsuz', 'blazer', 'yelek'] },
+    { season: ['sonbahar'] },
+    { season: ['kış'], description: 'Kolsuz blazer' },
+    { season: [], tags: ['yelek'] },
+  ]) {
+    items[2] = makePiece('vest', 'outerwear', details);
+    const fallback = await run();
+    assert.deepEqual(fallback.outfit.map(item => item._id), ['short', 'pants']);
+    process.env.GEMINI_API_KEY = 'mock';
+    const generated = await run();
+    assert.match(prompt, /Mevsim: kış.*12°C/);
+    assert.deepEqual(generated.outfit.map(item => item._id), ['short', 'pants']);
+    assert.ok(generated.explanation.startsWith(explanation));
+    assert.match(generated.explanation, /dış giyim parçası bulamadım/);
+    delete process.env.GEMINI_API_KEY;
+  }
+  process.env.GEMINI_API_KEY = 'mock';
   items.pop();
   assert.match((await run()).explanation, /dış giyim parçası bulamadım/);
   prefs.coveragePreference = 'standard';
   assert.doesNotMatch((await run()).explanation, /dış giyim/);
   items[0].topLength = 'short';
+  for (explanation of ['Tunik olmadığı için pantolonla giy.', 'Uzun gömlek yerine bu üstü seçtim.', 'Bu bir tunik değil.']) {
+    assert.equal((await run()).explanation, explanation);
+  }
   explanation = 'Uzun gömleği pantolonla tamamlayabilirsin.';
   assert.doesNotMatch((await run()).explanation, /Uzun gömleği/);
 });

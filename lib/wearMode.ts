@@ -54,7 +54,7 @@ function isLongDress(item: Piece, text: string) {
 }
 
 export function isLongTop(item: Piece) {
-  if (item.category !== 'top') return false;
+  if (normalizeCategory(item.category) !== 'top') return false;
   if (item.topLength) return item.topLength === 'long';
   const text = details(item);
   return looksLikeTunic(text) || isLongDress(item, text) ||

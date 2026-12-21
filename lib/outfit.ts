@@ -10,6 +10,8 @@ import type { Types } from 'mongoose';
 import { Type, type Schema } from '@google/genai';
 import { generateJson, geminiErrorInfo, isTransientGeminiError, stringList } from '@/lib/gemini';
 
+const longTopClaim = /(?<!\p{L})(?:tuni[kğ]|uzun\s+(?:gömle[kğ]|bluz|kaza[kğ]|tişört|üst))\p{L}*(?!\p{L}|\s+(?:değil|olma|yerine|yerini|gibi|kadar|aksine))/u;
+
 const outfitSchema: Schema = {
   type: Type.OBJECT,
   required: ['selectedIds', 'explanation'],
@@ -43,6 +45,15 @@ const safeStringArray = (value: unknown): string[] => {
 
 export function isOnePiece(item: WardrobeItem) {
   return resolveWearMode(item) === 'one_piece';
+}
+
+function isSuitableLayerOuterwear(item: WardrobeItem, season: string, temp?: number) {
+  if (item.category !== 'outerwear') return false;
+  if (item.season.length && !item.season.some(value => value.trim().toLocaleLowerCase('tr-TR') === season)) {
+    return false;
+  }
+  const cold = season === 'kış' || (typeof temp === 'number' && temp < 15);
+  return !cold || !/yelek|kolsuz/.test([...item.tags, item.description].join(' ').toLocaleLowerCase('tr-TR'));
 }
 
 const baseExtras = ['shoes', 'outerwear', 'accessory'];
@@ -149,14 +160,20 @@ export async function generateOutfit(
   const hasShoes = candidates.some(item => item.category === 'shoes');
   const needsBottom = (item: WardrobeItem) => item.category === 'top' && !isOnePiece(item) &&
     (modest || resolveWearMode(item) !== 'layerable');
-  const preferredTop = (item: WardrobeItem) =>
-    resolveWearMode(item) === 'layerable' ? hasBottom : isLongTop(item);
+  const preferredTop = (item: WardrobeItem) => {
+    const mode = resolveWearMode(item);
+    return mode === 'one_piece' || (mode === 'layerable' ? hasBottom : isLongTop(item));
+  };
   const hasPreferredTop = modest && candidates.some(preferredTop);
-  const outerwear = candidates.find(item => item.category === 'outerwear');
+  const today = new Date(now());
+  const month = Number(dayKey(today).slice(5, 7));
+  const season = ['kış', 'ilkbahar', 'yaz', 'sonbahar'][Math.floor(month % 12 / 3)];
+  const suitableOuterwear = candidates.filter(item => isSuitableLayerOuterwear(item, season, weather?.temp));
   const needsLayer = (item: WardrobeItem) => modest && item.category === 'top' &&
     !isLongTop(item) && !isOnePiece(item) && resolveWearMode(item) !== 'layerable';
 
   function completeLayers(items: WardrobeItem[]) {
+    const outerwear = suitableOuterwear[0];
     if (outerwear && items.some(needsLayer) && !items.some(item => item.category === 'outerwear')) {
       return sortOutfitPieces([...items, outerwear]);
     }
@@ -167,8 +184,10 @@ export async function generateOutfit(
     if (!hasBottom && modest && outfit.some(item => resolveWearMode(item) === 'layerable')) {
       return text + ' Katmanlı giyinmek için bu parçanın altına bir pantolon ekleyebilirsin. Dolabında uygun bir alt parça bulamadım.';
     }
-    if (!outerwear && outfit.some(needsLayer)) {
-      return text + ' Dolabında bu üstün üzerine giyebileceğin bir dış giyim parçası bulamadım. Daha fazla örtücülük için uzun bir hırka ekleyebilirsin.';
+    if (outfit.some(needsLayer) && !outfit.some(item => item.category === 'outerwear')) {
+      return text + (suitableOuterwear.length
+        ? ' Daha fazla örtücülük için kombini renk ve tarz açısından uyumlu uzun bir katmanla tamamlayabilirsin.'
+        : ' Dolabında bu havaya uygun bir dış giyim parçası bulamadım. Daha fazla örtücülük için uzun bir hırka ekleyebilirsin.');
     }
     return text;
   }
@@ -179,14 +198,16 @@ export async function generateOutfit(
   const allSameCategory = candidates.length > 1 && new Set(candidates.map(item => item.category)).size === 1;
 
   const fallback = (fixed = anchor) => {
+    const eligible = candidates.filter(item => item.category !== 'outerwear' || suitableOuterwear.includes(item));
     const choices = previous.length
-      ? candidates.filter(item => !previous.includes(item._id)).concat(candidates.filter(item => previous.includes(item._id)))
-      : candidates;
+      ? eligible.filter(item => !previous.includes(item._id)).concat(eligible.filter(item => previous.includes(item._id)))
+      : eligible;
     const ordered = hasPreferredTop
       ? [...choices.filter(preferredTop), ...choices.filter(item => !preferredTop(item))]
       : choices;
     const picked = pickFallbackOutfit(ordered, fixed, { includeHeadscarf: allowHeadscarf });
-    const outfit = completeLayers(picked);
+    if (!picked.length) return null;
+    const outfit = suitableOuterwear.length ? completeLayers(picked) : sortOutfitPieces(picked);
     return {
       outfit,
       explanation: explain(outfit, outfit.length === 1
@@ -235,11 +256,9 @@ export async function generateOutfit(
 
   const hasHeadscarf = !anchorIsHeadscarf && allowHeadscarf && candidates.some(item => item.category === 'headscarf');
   const hasTop = candidates.some(item => item.category === 'top');
-  const today = new Date(now());
-  const month = Number(dayKey(today).slice(5, 7));
-  const season = ['kış', 'ilkbahar', 'yaz', 'sonbahar'][Math.floor(month % 12 / 3)];
   const date = today.toLocaleDateString('tr-TR', { dateStyle: 'long', timeZone: 'Europe/Istanbul' });
 
+  const layerIds = suitableOuterwear.map(item => itemIdToPromptId.get(item._id));
   const prompt = `
   Ruh hali: ${mood}
   Tarih: ${date}. Mevsim: ${season}. Hava: ${weatherText}
@@ -256,9 +275,10 @@ ${promptPrevious.length ? `Mümkünse önceki seçimden farklı parçalar kullan
   Kısa (short) veya normal (regular) üstü uzun ya da tunik diye tanımlama. Boyu belirsizse uzun olduğunu varsayma.
   ${modest ? `Uzun / Katmanlı tercihi özel günlerde de önceliklidir. Sabit parçayı koru.
   Önce topLength long olan üstleri, tunikleri, uzun elbiseleri veya bottom ile birlikte layerable parçaları değerlendir.
-  Bunlar uygun değilse kısa, normal veya boyu belirsiz bir üst için ${outerwear
-    ? 'mutlaka bir outerwear seç ve üstüne katman olarak öner.'
-    : 'dış giyim önerisini açıklamaya ekleme, bu bilgiyi uygulama ekleyecek.'}` : ''}
+  ${layerIds.length
+    ? 'Kısa, normal veya boyu belirsiz bir üst için yalnızca mevsim, renk ve tarz açısından uyumluysa şu dış giyim parçalarından birini seç: ' + layerIds.join(', ')
+    : 'Uygun dış giyim yok. Sabit parçayı koruyarak mümkünse başka bir uzun üst veya tunik seç.'}` : ''}
+  Sabit parça dışında, soğukta mevsime uymayan dış giyim, yelek veya kolsuz katman önerme. Kolsuz veya blazer yeleği günlük denimle eşleştirme.
   Renk, mevsim, ruh hali ve etiketleri dikkate al.
   ${anchorIsHeadscarf
     ? 'Sabit parça zaten bir headscarf (şal/eşarp) olduğu için başörtüsü seçilidir; başka bir headscarf ekleme.'
@@ -268,6 +288,7 @@ ${promptPrevious.length ? `Mümkünse önceki seçimden farklı parçalar kullan
   selectedIds için yalnızca dolaptaki id değerlerini kullan. En az iki farklı parça seç, ID tekrarlama.
   Nişan, düğün, davet, iş görüşmesi veya doğum günü için uygun kıyafet yoksa bunu yapıcı bir dille belirt.
   Örneğin abiye gereken bir davette gündelik parçaları abiye gibi tanıtma, en yakın alternatifi öner.
+  selectedIds içindeki tüm parçaları (outerwear dahil) explanation alanında doğal adlarıyla tek tek an. Seçmediğin parçaları kombine dahilmiş gibi anlatma.
   explanation alanında stil danışmanı gibi kısa, doğal, akıcı ve ek hatası içermeyen Türkçe kullan.
   Türkçe karakterleri (ç, ğ, ı, İ, ö, ş, ü) eksiksiz ve doğru kullan. ASCII yazımlardan (Dogum gunu, kisin, soguk, sik) kaçın.
   Kurallar gereği, tek parça kuralı, sistem, slot, top, bottom, headscarf ve diğer teknik terimler kesinlikle yasak.`;
@@ -343,7 +364,8 @@ ${promptPrevious.length ? `Mümkünse önceki seçimden farklı parçalar kullan
         return refundedFallback(anchor ?? outfit.find(isOnePiece));
       }
       const selectedTop = outfit.find(item => item.category === 'top');
-      if (selectedTop && hasPreferredTop && !preferredTop(selectedTop)) {
+      if (selectedTop && selectedTop._id !== anchor?._id && hasPreferredTop && !preferredTop(selectedTop)) {
+        console.warn('outfit fallback: preferred_top', { reason: 'preferred_top_available', hasAnchor: Boolean(anchor), usage });
         return refundedFallback();
       }
       const missingBottom = hasBottom && (!selectedTop || needsBottom(selectedTop)) &&
@@ -353,11 +375,12 @@ ${promptPrevious.length ? `Mümkünse önceki seçimden farklı parçalar kullan
         return refundedFallback(anchor ?? selectedTop);
       }
       if (selectedTop && (selectedTop.topLength === 'short' || selectedTop.topLength === 'regular') &&
-          /tunik|uzun (?:gömle[kğ]|bluz|kazak|kazağ|tişört|üst)/.test(explanation.toLocaleLowerCase('tr-TR'))) {
+          longTopClaim.test(explanation.toLocaleLowerCase('tr-TR'))) {
+        console.warn('outfit fallback: top_length', { reason: 'top_length_mismatch', topLength: selectedTop.topLength, usage });
         return refundedFallback(anchor ?? selectedTop);
       }
       return {
-        outfit: completeLayers(outfit),
+        outfit: sortOutfitPieces(outfit),
         explanation: explain(outfit, explanation.trim()),
       };
     } catch (error) {

@@ -16,6 +16,8 @@
   --safe: env(safe-area-inset-bottom, 0px);
 }
 
+html { background: var(--stone); }
+
 html, body {
   overscroll-behavior-y: contain;
 }
@@ -96,7 +98,9 @@ h1 + p { margin-top: 8px; }
 @keyframes scan { from { transform: translateY(-100%); } to { transform: translateY(0); } }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-.dock { position: fixed; inset: auto 0 0; z-index: 20; padding-bottom: var(--safe); }
+.dock { position: fixed; inset: auto 0 0; z-index: 20; padding-bottom: var(--safe);
+  background: linear-gradient(to top, var(--stone) var(--safe), transparent calc(var(--safe) + 24px));
+}
 .dock > div {
   display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); padding: 6px;
   border: 1px solid #ffffffed; border-radius: 44px; background: var(--paper);

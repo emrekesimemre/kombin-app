@@ -1,4 +1,4 @@
-import { isTopLength, isWearMode } from '@/lib/wearMode';
+import { isTopLength, isWearMode, normalizeTag } from '@/lib/wearMode';
 import mongoose from 'mongoose';
 import { destroyPhoto, presentPhoto, storageReady, storedPhoto } from '@/lib/cloudinary';
 import { storeCloth } from '@/lib/storeCloth';
@@ -228,17 +228,21 @@ export async function PATCH(req: Request) {
           !values.every(value => typeof value === 'string' && value.trim() && value.trim().length <= 80)) {
         return NextResponse.json({ error: 'Her alana en fazla 30 değer gir. Her değer 1–80 karakter olmalı.' }, { status: 400 });
       }
-      changes[field] = [...new Set(values.map((value: string) => value.trim()))];
+      changes[field] = [...new Set(values.map(value => field === 'tags' ? normalizeTag(value) : value.trim()))];
     }
-    if (!Object.keys(changes).length && !Object.keys(unset).length) {
+    const update = {
+      ...(Object.keys(changes).length && { $set: changes }),
+      ...(Object.keys(unset).length && { $unset: unset }),
+    };
+    if (!Object.keys(update).length) {
       return NextResponse.json({ error: 'Güncellenecek alan bulunamadı.' }, { status: 400 });
     }
 
     await connectDB();
-    const topOnly = !body.category && topFields.some(field => field in changes);
+    const topOnly = !body.category && topFields.some(field => field in changes || field in unset);
     const updated = await Cloth.findOneAndUpdate(
       { _id: id, userEmail: session.user.email, ...(topOnly ? { category: 'top' } : {}) },
-      { $set: changes, $unset: unset },
+      update,
       { returnDocument: 'after', runValidators: true },
     ).select('_id category wearMode topLength description colors season tags');
     if (!updated) {
@@ -246,6 +250,7 @@ export async function PATCH(req: Request) {
     }
     return NextResponse.json({ success: true, data: updated });
   } catch {
+    console.error('PATCH /api/clothes failed');
     return NextResponse.json({ error: 'Kıyafet güncellenemedi.' }, { status: 500 });
   }
 }
