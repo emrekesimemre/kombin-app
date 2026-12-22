@@ -5,7 +5,7 @@ import { useList } from './useList';
 
 type NewFavorite = { mood: string; explanation: string; clothIds: string[] };
 
-export function useFavorites(active: boolean) {
+export function useFavorites(active: boolean, onChange: () => void) {
   const {
     reload, updateItems, items: favorites, loading: isLoadingFavorites, error: favoritesError, refresh: refreshFavorites,
   } = useList<FavoriteItem>(active, '/api/favorites', 'Favorilerin yüklenemedi.');
@@ -21,6 +21,7 @@ export function useFavorites(active: boolean) {
         body: JSON.stringify(favorite),
       });
       if (!res.ok) throw new Error();
+      onChange();
       refreshFavorites();
       toast.success('Favori kombinlerine eklendi!');
       return true;
@@ -37,6 +38,7 @@ export function useFavorites(active: boolean) {
       method: 'DELETE', signal: AbortSignal.timeout(20_000),
     });
     if (!res.ok) throw new Error('Favori kaldırılamadı. Lütfen tekrar dene.');
+    onChange();
     updateItems(items => items.filter(item => item._id !== id));
     toast.success('Kombin favorilerden kaldırıldı.');
   }

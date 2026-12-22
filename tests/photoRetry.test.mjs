@@ -89,6 +89,7 @@ function makeHarness({ onGenerate }) {
     '@/models/Favorite': { Favorite: {} },
     '@/models/User': {
       User: {
+        findOne: () => ({ select: () => ({ lean: async () => ({}) }) }),
         updateOne: async (_filter, update) => {
           if (Array.isArray(update)) {
             userPhotoCount += 1;

@@ -1,17 +1,20 @@
-import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { dayKey } from '@/lib/calendar';
 import { GeminiRpmError } from '@/lib/geminiGuard';
 import { connectDB } from '@/lib/mongodb';
-import { DailyLimitError } from '@/lib/usage';
 import { generateOutfit } from '@/lib/outfit';
+import { DailyLimitError } from '@/lib/usage';
+import { parseWeather } from '@/lib/weather';
 import { User } from '@/models/User';
+import { getServerSession } from 'next-auth';
 
 export async function POST(request: Request) {
   const email = (await getServerSession(authOptions))?.user?.email;
   if (!email) return Response.json({}, { status: 401 });
-  await connectDB();
   const body = await request.json().catch(() => null);
+  const weather = parseWeather(body?.weather);
+  if (weather === null) return Response.json({ error: 'Geçersiz hava durumu.' }, { status: 400 });
+  await connectDB();
   const refresh = body?.refresh === true;
   const day = dayKey();
   const now = new Date();
@@ -49,16 +52,24 @@ export async function POST(request: Request) {
 
   let completed = false;
   try {
-    const result = await generateOutfit(email, 'Günlük', body?.weather, {
+    // The current look is stored separately, including on accounts without history.
+    const shown: string[][] = before.daily?.day === day && before.daily.ids?.length
+      ? [...(before.daily.history ?? []), before.daily.ids]
+      : [];
+    const result = await generateOutfit(email, 'Günlük', weather, {
       previous: before.daily?.ids,
-      usage: refresh ? 'refresh' : 'automatic',
+      shown,
+      usage: refresh && before.daily?.day === day ? 'refresh' : 'automatic',
     });
     if (result) {
       const daily = { day, ids: result.outfit.map(item => item._id), explanation: result.explanation };
-      const saved = await User.updateOne(owner, { $set: { daily } });
+      const saved = await User.updateOne(owner, { $set: { daily: { ...daily, history: shown } } });
       completed = true;
       if (saved.matchedCount) return Response.json(daily);
       return Response.json({}, { status: 409 });
+    }
+    if (shown.length) {
+      return Response.json({ error: 'Bugün için farklı bir kombin bulamadım. Son önerin korunuyor.' }, { status: 409 });
     }
     return Response.json({ error: 'Dolabın boş.' }, { status: 400 });
   } catch (error) {

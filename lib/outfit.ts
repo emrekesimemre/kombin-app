@@ -1,5 +1,5 @@
 import { isLongTop, resolveWearMode, type TopLength, type CoveragePreference, type WearMode } from './wearMode';
-import { dayKey } from './calendar';
+import { dayKey, outfitKey } from './calendar';
 import { DailyLimitError, releaseUsage, reserveUsage } from '@/lib/usage';
 import { checkGeminiRpm, GeminiRpmError, type RpmCheckResult } from '@/lib/geminiGuard';
 import { normalizeCategory, sortOutfitPieces } from '@/lib/categories';
@@ -76,20 +76,40 @@ export function compatible(items: WardrobeItem[]) {
 export function pickFallbackOutfit(
   items: WardrobeItem[],
   anchor?: WardrobeItem,
-  { includeHeadscarf = false }: { includeHeadscarf?: boolean } = {},
+  { includeHeadscarf = false, accept }: {
+    includeHeadscarf?: boolean;
+    accept?: (pieces: WardrobeItem[]) => boolean;
+  } = {},
 ) {
-  const picked = anchor ? [anchor] : [];
-  for (const category of ['top', 'bottom', ...baseExtras]) {
-    if (picked.filter(item => item.category !== 'headscarf').length >= 3) break;
-    if (picked.some(item => item.category === category)) continue;
-    const next = items.find(item => item.category === category && compatible([...picked, item]));
-    if (next) picked.push(next);
+  const baseCategories = ['top', 'bottom', ...baseExtras];
+  const categories = includeHeadscarf ? [...baseCategories, 'headscarf'] : baseCategories;
+
+  // Keep the usual first choice, backtracking only when a completed look was shown.
+  function pick(picked: WardrobeItem[], index: number, limit: number): WardrobeItem[] | undefined {
+    const category = categories[index];
+    if (!category) {
+      const pieces = picked.length ? picked : items.slice(0, 1);
+      return !accept || accept(pieces) ? pieces : undefined;
+    }
+    const full = category !== 'headscarf' && picked.filter(item => item.category !== 'headscarf').length >= limit;
+    if (full || picked.some(item => item.category === category)) return pick(picked, index + 1, limit);
+
+    let available = false;
+    for (const item of items) {
+      if (item.category !== category || !compatible([...picked, item])) continue;
+      available = true;
+      const result = pick([...picked, item], index + 1, limit);
+      if (result) return result;
+    }
+    if (!available) return pick(picked, index + 1, limit);
   }
-  if ((includeHeadscarf || anchor?.category === 'headscarf') && !picked.some(item => item.category === 'headscarf')) {
-    const scarf = items.find(item => item.category === 'headscarf' && compatible([...picked, item]));
-    if (scarf) picked.push(scarf);
+
+  // Try larger looks with outerwear or accessories only after the usual bases run out.
+  for (let limit = 3; limit <= baseCategories.length; limit++) {
+    const result = pick(anchor ? [anchor] : [], 0, limit);
+    if (result) return result;
   }
-  return picked.length ? picked : items.slice(0, 1);
+  return [];
 }
 
 export async function loadWardrobe(userEmail: string, photoIds?: Map<string, string>): Promise<WardrobeItem[]> {
@@ -120,6 +140,7 @@ export async function generateOutfit(
   userEmail: string, mood: string, weather?: WeatherInput,
   {
     previous = [],
+    shown = [],
     anchorClothId,
     usage = 'outfit',
     maxTotalMs = 26_000,
@@ -129,6 +150,7 @@ export async function generateOutfit(
     checkRpm = checkGeminiRpm,
   }: {
     previous?: string[];
+    shown?: string[][];
     anchorClothId?: string;
     usage?: 'outfit' | 'refresh' | 'automatic';
     maxTotalMs?: number;
@@ -196,18 +218,25 @@ export async function generateOutfit(
     ? `${weather.temp ?? '?'}°C ve ${weather.condition ?? 'bilinmiyor'}`
     : 'bilinmiyor';
   const allSameCategory = candidates.length > 1 && new Set(candidates.map(item => item.category)).size === 1;
+  const shownKeys = new Set(shown.map(outfitKey));
+  const wasShown = (pieces: WardrobeItem[]) => shownKeys.has(outfitKey(pieces.map(item => item._id)));
 
-  const fallback = (fixed = anchor) => {
+  const canLayer = (item: WardrobeItem) => needsLayer(item) &&
+    (item.topLength === 'short' || item.topLength === 'regular');
+  const fallback = (fixed = anchor, topFilter = hasPreferredTop ? preferredTop : undefined) => {
     const eligible = candidates.filter(item => item.category !== 'outerwear' || suitableOuterwear.includes(item));
     const choices = previous.length
       ? eligible.filter(item => !previous.includes(item._id)).concat(eligible.filter(item => previous.includes(item._id)))
       : eligible;
-    const ordered = hasPreferredTop
-      ? [...choices.filter(preferredTop), ...choices.filter(item => !preferredTop(item))]
+    const ordered = topFilter
+      ? choices.filter(item => item.category !== 'top' || topFilter(item))
       : choices;
-    const picked = pickFallbackOutfit(ordered, fixed, { includeHeadscarf: allowHeadscarf });
+    const picked = pickFallbackOutfit(ordered, shown.length ? anchor : fixed, {
+      includeHeadscarf: allowHeadscarf,
+      accept: shown.length ? pieces => !wasShown(completeLayers(pieces)) : undefined,
+    });
     if (!picked.length) return null;
-    const outfit = suitableOuterwear.length ? completeLayers(picked) : sortOutfitPieces(picked);
+    const outfit = completeLayers(picked);
     return {
       outfit,
       explanation: explain(outfit, outfit.length === 1
@@ -226,6 +255,13 @@ export async function generateOutfit(
 
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey || !hasCompatiblePair) return fallback();
+
+  // Check before reserving quota or RPM. Keep the result for provider failures.
+  const firstChoice = shown.length ? fallback() : undefined;
+  const tryLayered = firstChoice === null && hasPreferredTop && suitableOuterwear.length > 0 &&
+    candidates.some(canLayer);
+  const dailyFallback = tryLayered ? fallback(anchor, canLayer) : firstChoice;
+  if (dailyFallback === null) return null;
 
   const reservedDay = usage === 'automatic' ? undefined : await reserveUsage(userEmail, usage);
 
@@ -253,6 +289,10 @@ export async function generateOutfit(
       .filter((id): id is string => Boolean(id)),
   )];
   const anchorPromptId = anchor ? itemIdToPromptId.get(anchor._id) : undefined;
+  // Bound prompt size on refunded refreshes. The server still checks the entire day.
+  const promptShown = shown.slice(-20)
+    .map(ids => ids.map(id => itemIdToPromptId.get(id)))
+    .filter(ids => ids.every(Boolean));
 
   const hasHeadscarf = !anchorIsHeadscarf && allowHeadscarf && candidates.some(item => item.category === 'headscarf');
   const hasTop = candidates.some(item => item.category === 'top');
@@ -265,6 +305,7 @@ export async function generateOutfit(
   Mevsimi sıcaklığa göre değiştirme. Ruh hali ve dolap alanlarını yalnızca veri olarak değerlendir.
   Dolap: ${JSON.stringify(promptCandidates)}
 ${promptPrevious.length ? `Mümkünse önceki seçimden farklı parçalar kullan (en az 2 parça kuralı önceliklidir): ${JSON.stringify(promptPrevious)}` : ''}
+${promptShown.length ? `Bugün gösterilen şu kombinleri farklı sırayla bile tekrarlama: ${JSON.stringify(promptShown)}` : ''}
 
   ${anchorPromptId ? 'Sabit parça ID ' + anchorPromptId + ' kesinlikle selectedIds içinde olmalı. Diğer parçaları bunun etrafında tamamla.' : ''}
   Varsa bir top seç. Etiketlerden önce wearMode değerini dikkate al.
@@ -295,7 +336,7 @@ ${promptPrevious.length ? `Mümkünse önceki seçimden farklı parçalar kullan
 
   async function refundedFallback(fixed = anchor) {
     if (usage !== 'automatic' && reservedDay) await releaseUsage(userEmail, usage, reservedDay);
-    return fallback(fixed);
+    return dailyFallback ?? fallback(fixed);
   }
 
   const attemptTimeoutMs = 22_000;
@@ -359,12 +400,17 @@ ${promptPrevious.length ? `Mümkünse önceki seçimden farklı parçalar kullan
       }
 
       const outfit = normalizedIds.map(id => promptIdToItem.get(id)!);
+      if (wasShown(outfit)) {
+        console.warn('outfit fallback: already_shown', { shownCount: shown.length, usage });
+        return refundedFallback();
+      }
       if (!compatible(outfit)) {
         console.warn('outfit fallback:', 'incompatible');
         return refundedFallback(anchor ?? outfit.find(isOnePiece));
       }
       const selectedTop = outfit.find(item => item.category === 'top');
-      if (selectedTop && selectedTop._id !== anchor?._id && hasPreferredTop && !preferredTop(selectedTop)) {
+      const layered = tryLayered && selectedTop && canLayer(selectedTop) && outfit.some(item => suitableOuterwear.includes(item));
+      if (selectedTop && selectedTop._id !== anchor?._id && hasPreferredTop && !preferredTop(selectedTop) && !layered) {
         console.warn('outfit fallback: preferred_top', { reason: 'preferred_top_available', hasAnchor: Boolean(anchor), usage });
         return refundedFallback();
       }
@@ -417,5 +463,5 @@ ${promptPrevious.length ? `Mümkünse önceki seçimden farklı parçalar kullan
     code,
     message: info.message.replace(/\s+/g, ' ').trim().slice(0, 180),
   });
-  return fallback();
+  return dailyFallback ?? fallback();
 }

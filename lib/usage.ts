@@ -2,12 +2,14 @@ import { GeminiUsage } from '@/models/GeminiUsage';
 import { User } from '@/models/User';
 import { dayKey } from './calendar';
 
+export type Plan = 'free' | 'pro';
+
 const limits = {
-  photo: { max: 25, label: 'fotoğraf analizi' },
-  outfit: { max: 5, label: 'kombin oluşturma' },
-  shoppingCheck: { max: 3, label: 'alışveriş kontrolü' },
-  refresh: { max: 2, label: 'günün kombinini yenileme' },
-} as const;
+  photo: { free: 25, pro: 150, label: 'fotoğraf analizi' },
+  outfit: { free: 5, pro: 50, label: 'kombin oluşturma' },
+  shoppingCheck: { free: 3, pro: 30, label: 'alışveriş kontrolü' },
+  refresh: { free: 2, pro: 20, label: 'günün kombinini yenileme' },
+} as const satisfies Record<string, Record<Plan, number> & { label: string }>;
 type Usage = keyof typeof limits;
 
 export class DailyLimitError extends Error {
@@ -18,8 +20,10 @@ export class DailyLimitError extends Error {
 
 // Reserve before starting work. A provider failure may still incur a charge.
 export async function reserveUsage(email: string, kind: Usage) {
+  const user = await User.findOne({ email }).select('plan').lean<{ plan?: Plan } | null>();
+  const plan: Plan = user?.plan === 'pro' ? 'pro' : 'free';
   const day = dayKey();
-  const { max, label } = limits[kind];
+  const { [plan]: max, label } = limits[kind];
   const path = 'usage.' + kind;
   const date = path + '.day';
   const count = path + '.count';
@@ -28,6 +32,7 @@ export async function reserveUsage(email: string, kind: Usage) {
   // request from yesterday must never roll today's counter backwards.
   const result = await User.updateOne({
     email,
+    plan: plan === 'pro' ? 'pro' : { $ne: 'pro' },
     $or: [
       { [date]: null },
       { [date]: { $lt: day } },

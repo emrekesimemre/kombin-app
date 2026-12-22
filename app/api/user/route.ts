@@ -1,4 +1,5 @@
 import type { CoveragePreference } from '@/lib/wearMode';
+import type { Plan } from '@/lib/usage';
 import { destroyPhoto } from '@/lib/cloudinary';
 import mongoose from 'mongoose';
 import { getServerSession } from 'next-auth';
@@ -19,13 +20,18 @@ export async function GET() {
     Favorite.countDocuments({ userEmail }),
     Wear.countDocuments({ userEmail, day: { $gte: day.slice(0, 7) + '-01', $lte: day } }),
     Wear.distinct('outfit', { userEmail, day }),
-    User.findOne({ email: userEmail }).select('includeHeadscarf coveragePreference').lean<{ includeHeadscarf?: boolean; coveragePreference?: CoveragePreference } | null>(),
+    User.findOne({ email: userEmail }).select('includeHeadscarf coveragePreference plan').lean<{
+      includeHeadscarf?: boolean;
+      coveragePreference?: CoveragePreference;
+      plan?: Plan;
+    } | null>(),
   ]);
   return Response.json({
     day,
     favorites,
     month,
     worn,
+    plan: user?.plan === 'pro' ? 'pro' : 'free',
     coveragePreference: user?.coveragePreference ?? 'standard',
     includeHeadscarf: Boolean(user?.includeHeadscarf),
   });

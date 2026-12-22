@@ -44,7 +44,16 @@ export default function ProfileTab({
 
   return (
     <section className="flow">
-      <div><p className="eyebrow">Profil</p><h1>{name || 'Hesabım'}</h1><p className="muted">{email}</p></div>
+      <div>
+        <p className="eyebrow">
+          Profil
+          {activity.stats?.plan === 'pro' && (
+            <span className="rounded-full border border-current px-2 normal-case tracking-normal">Pro</span>
+          )}
+        </p>
+        <h1>{name || 'Hesabım'}</h1>
+        <p className="muted">{email}</p>
+      </div>
       {wardrobeError ? <LoadError message={wardrobeError} retry={refreshWardrobe} /> :
         activity.error ? <LoadError message="İstatistikler alınamadı." retry={activity.retry} /> :
         <div className="panel flow">

@@ -6,6 +6,7 @@ const UserSchema = new Schema({
   name: { type: String, required: true },
   email: { type: String, required: true, unique: true },
   password: String,
+  plan: { type: String, enum: ['free', 'pro'], default: 'free' },
   coveragePreference: { type: String, enum: ['standard', 'modest'], default: 'standard' },
   includeHeadscarf: { type: Boolean, default: false },
   usage: {
@@ -17,6 +18,7 @@ const UserSchema = new Schema({
   daily: {
     day: String,
     ids: { type: [String], default: undefined },
+    history: { type: [[String]], default: undefined },
     explanation: String,
     lockUntil: Date,
   },

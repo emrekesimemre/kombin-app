@@ -49,10 +49,12 @@ function DailyLook({ activity, clothes, weather }: Pick<TodayProps, 'activity' |
           poll = setTimeout(() => load(false), 1500);
           return;
         }
-        if (response.status === 429) {
+        if (response.status === 429 || response.status === 409) {
           const body = await response.json();
           if (controller.signal.aborted) return;
-          setError(body.error || 'Günlük yenileme sınırına ulaştın.');
+          setError(body.error || (response.status === 429
+            ? 'Günlük yenileme sınırına ulaştın.'
+            : 'Kombin yenilenemedi. Son seçimin korunuyor.'));
           setPending(false);
           return;
         }

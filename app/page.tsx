@@ -1,21 +1,21 @@
 "use client";
 
-import { useEffect, useState } from 'react';
+import { MIN_SHOPPING_WARDROBE } from '@/lib/wardrobeInsights';
 import { signOut, useSession } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
-import { MIN_SHOPPING_WARDROBE } from '@/lib/wardrobeInsights';
+import { useEffect, useState } from 'react';
 import AppSplash from './components/AppSplash';
 import PullToRefresh from './components/PullToRefresh';
-import TodayTab from './components/home/TodayTab';
-import ProfileTab from './components/home/ProfileTab';
-import { useActivity } from './hooks/useActivity';
 import AddTab from './components/home/AddTab';
 import BottomNav from './components/home/BottomNav';
 import FavoritesTab from './components/home/FavoritesTab';
 import GenerateTab from './components/home/GenerateTab';
 import HomeShell from './components/home/HomeShell';
+import ProfileTab from './components/home/ProfileTab';
+import TodayTab from './components/home/TodayTab';
 import WardrobeTab from './components/home/WardrobeTab';
 import type { Tab } from './components/home/types';
+import { useActivity } from './hooks/useActivity';
 import { useFavorites } from './hooks/useFavorites';
 import { useOutfit } from './hooks/useOutfit';
 import { useWardrobe } from './hooks/useWardrobe';
@@ -38,7 +38,7 @@ function Workspace({ userName, email }: { userName?: string | null; email?: stri
   const [selected, setTab] = useState<Tab | null>(null);
   const [showFavorites, setShowFavorites] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
-  const favorites = useFavorites(selected === 'wardrobe' && showFavorites);
+  const favorites = useFavorites(selected === 'wardrobe' && showFavorites, onFavoritesChanged);
   const wardrobe = useWardrobe(true, favorites.refreshFavorites);
   const tab = selected ?? (wardrobe.initialCount === undefined ? 'wardrobe' :
     wardrobe.initialCount >= MIN_SHOPPING_WARDROBE ? 'today' : 'add');
@@ -53,6 +53,10 @@ function Workspace({ userName, email }: { userName?: string | null; email?: stri
       setTab(current => current === 'generate' ? 'wardrobe' : current);
     },
   });
+
+  function onFavoritesChanged() {
+    activity.markStale();
+  }
 
   function openAddInWardrobeMode() {
     wardrobe.shopping.setActive(false);

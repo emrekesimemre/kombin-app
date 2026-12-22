@@ -1,4 +1,5 @@
 import type { CoveragePreference } from '@/lib/wearMode';
+import type { Plan } from '@/lib/usage';
 import { useReload } from './useReload';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'react-toastify';
@@ -7,6 +8,7 @@ import type { useWardrobe } from './useWardrobe';
 
 type Stats = {
   day: string;
+  plan?: Plan;
   favorites: number;
   month: number;
   worn: string[];
@@ -22,6 +24,8 @@ export function useActivity(applyWear: ReturnType<typeof useWardrobe>['applyWear
   const [revision, setRevision] = useState(0);
   const [saving, setSaving] = useState(false);
   const [savingPreference, setSavingPreference] = useState(false);
+  const lastLoadedAtRef = useRef<number | null>(null);
+  const pendingRef = useRef<AbortSignal | null>(null);
 
   useEffect(() => {
     const tick = () => setNow(new Date());
@@ -34,6 +38,7 @@ export function useActivity(applyWear: ReturnType<typeof useWardrobe>['applyWear
   }, []);
 
   const reload = useReload(useCallback(async (signal: AbortSignal) => {
+    pendingRef.current = signal;
     setNow(new Date());
     try {
       const response = await fetch('/api/user', {
@@ -42,11 +47,14 @@ export function useActivity(applyWear: ReturnType<typeof useWardrobe>['applyWear
       if (!response.ok) throw new Error();
       const data = await response.json();
       if (!signal.aborted) {
+        if (pendingRef.current === signal) lastLoadedAtRef.current = Date.now();
         setStats(data);
         setError(false);
       }
     } catch {
       if (!signal.aborted) setError(true);
+    } finally {
+      if (pendingRef.current === signal) pendingRef.current = null;
     }
   }, []));
 
@@ -58,8 +66,18 @@ export function useActivity(applyWear: ReturnType<typeof useWardrobe>['applyWear
   useEffect(() => {
     const entered = profile && !wasProfile.current;
     wasProfile.current = profile;
-    if (entered) void reload();
+    const lastLoaded = lastLoadedAtRef.current;
+    if (entered && !pendingRef.current && (lastLoaded === null || Date.now() - lastLoaded > 60_000)) {
+      void reload();
+    }
   }, [profile, reload]);
+
+  function markStale() {
+    lastLoadedAtRef.current = null;
+    // A request started before the favorite changed cannot make the count fresh.
+    pendingRef.current = null;
+    if (wasProfile.current) void reload();
+  }
 
   function retry() {
     setError(false);
@@ -115,6 +133,7 @@ export function useActivity(applyWear: ReturnType<typeof useWardrobe>['applyWear
 
   return {
     reload,
+    markStale,
     now,
     day,
     stats: stats?.day === day ? stats : undefined,

@@ -128,7 +128,10 @@ test('shopping counts two requests, no upload before purchase, proof binds owner
     'next-auth': { getServerSession: async () => ({ user: { email: owner } }) },
     '@/lib/auth': {}, '@/lib/mongodb': { connectDB: async () => {} },
     '@/models/GeminiUsage': { GeminiUsage: { updateOne: async () => { reservations++; } } },
-    '@/models/User': { User: { updateOne: async () => ({ matchedCount: 1 }) } },
+    '@/models/User': { User: {
+      findOne: () => ({ select: () => ({ lean: async () => ({}) }) }),
+      updateOne: async () => ({ matchedCount: 1 }),
+    } },
     '@/models/Cloth': { Cloth: { find: filter => {
       assert.equal(filter.userEmail, email);
       return { select() { return this; }, sort() { return this; }, lean: async () =>
@@ -245,7 +248,10 @@ test('daily cap blocks Gemini and propagates through photo, shopping and outfit 
       if (options?.upsert) throw Object.assign(Error('duplicate'), { code: 11000 });
       return { matchedCount: 0 };
     } } },
-    '@/models/User': { User: { updateOne: async () => ({ matchedCount: 1 }) } },
+    '@/models/User': { User: {
+      findOne: () => ({ select: () => ({ lean: async () => ({ plan: 'pro' }) }) }),
+      updateOne: async () => ({ matchedCount: 1 }),
+    } },
     '@/models/Cloth': { Cloth: { find: () => ({ select() { return this; }, sort() { return this; },
       lean: async () => ['shoes', 'accessory', 'outerwear'].map(category => ({
         ...analysis, _id: category, category, tags: [], publicId: 'wardrobe/' + category,

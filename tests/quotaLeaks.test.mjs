@@ -57,6 +57,89 @@ const validAnalysis = { category: 'top', colors: ['beyaz'], moods: ['günlük'],
 const post = (handler, data) =>
   handler(new Request('https://example.invalid', { method: 'POST', body: JSON.stringify(data) }));
 
+for (const plan of [undefined, null, '', 'unknown', 'free', 'pro']) {
+  test(`usage enforces plan ${JSON.stringify(plan)} limits and refunds a reservation`, async () => {
+    const pro = plan === 'pro';
+    const limits = pro
+      ? { photo: 150, outfit: 50, shoppingCheck: 30, refresh: 20 }
+      : { photo: 25, outfit: 5, shoppingCheck: 3, refresh: 2 };
+    const counts = new Map();
+    let reads = 0;
+    const User = {
+      findOne: filter => {
+        assert.deepEqual(filter, { email });
+        return { select: fields => {
+          assert.equal(fields, 'plan');
+          reads++;
+          return { lean: async () => plan === undefined ? {} : { plan } };
+        } };
+      },
+      updateOne: async (filter, update, options) => {
+        assert.equal(filter.email, email);
+        if (Array.isArray(update)) {
+          assert.deepEqual(filter.plan, pro ? 'pro' : { $ne: 'pro' });
+          assert.equal(options.updatePipeline, true);
+          const [path] = Object.keys(update[0].$set);
+          const count = counts.get(path) ?? 0;
+          const max = filter.$or[2][path + '.count'].$lt;
+          if (count >= max) return { matchedCount: 0 };
+          counts.set(path, count + 1);
+        } else {
+          assert.deepEqual(update.$inc, { 'usage.refresh.count': -1 });
+          assert.equal(filter['usage.refresh.day'], dayKey());
+          assert.deepEqual(filter['usage.refresh.count'], { $gt: 0 });
+          counts.set('usage.refresh', counts.get('usage.refresh') - 1);
+        }
+        return { matchedCount: 1 };
+      },
+    };
+    const load = fixture({ '@/models/User': { User } });
+    const { dayKey } = load('@/lib/calendar');
+    const { reserveUsage, releaseUsage, DailyLimitError } = load('@/lib/usage');
+    for (const [kind, max] of Object.entries(limits)) {
+      for (let i = 0; i < max; i++) await reserveUsage(email, kind);
+      await assert.rejects(reserveUsage(email, kind), error => {
+        assert.ok(error instanceof DailyLimitError);
+        assert.ok(error.message.startsWith(`Günlük ${max} `));
+        return true;
+      });
+    }
+    assert.equal(reads, Object.values(limits).reduce((total, max) => total + max + 1, 0));
+    await releaseUsage(email, 'refresh');
+    assert.equal(counts.get('usage.refresh'), limits.refresh - 1);
+    await reserveUsage(email, 'refresh');
+    await assert.rejects(reserveUsage(email, 'refresh'), DailyLimitError);
+  });
+}
+
+test('GET /api/user normalizes plan and PATCH cannot change it, even with a valid preference', async () => {
+  let account = {};
+  const load = fixture({
+    ...routeMocks,
+    '@/models/Favorite': { Favorite: { countDocuments: async () => 0 } },
+    '@/models/Wear': { Wear: { countDocuments: async () => 0, distinct: async () => [] } },
+    '@/models/User': { User: {
+      findOne: () => ({ select: fields => {
+        assert.equal(fields, 'includeHeadscarf coveragePreference plan');
+        return { lean: async () => account };
+      } }),
+      findOneAndUpdate: () => assert.fail('Plan changes must be rejected before writing'),
+    } },
+  });
+  const { GET, PATCH } = load('@/app/api/user/route');
+  for (account of [{}, { plan: null }, { plan: '' }, { plan: 'other' }, { plan: 'free' }, { plan: 'pro' }]) {
+    const response = await GET();
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).plan, account.plan === 'pro' ? 'pro' : 'free');
+  }
+  for (const body of [{ plan: 'pro' }, { plan: 'pro', includeHeadscarf: true }, { plan: 'free' }]) {
+    const response = await PATCH(new Request('https://example.invalid/api/user', {
+      method: 'PATCH', body: JSON.stringify(body),
+    }));
+    assert.equal(response.status, 400);
+  }
+});
+
 test('daily route calls connectDB before querying User', async () => {
   const events = [];
   const load = fixture({
@@ -81,6 +164,228 @@ test('daily route calls connectDB before querying User', async () => {
   assert.deepEqual(events, ['connectDB', 'findOne']);
 });
 
+function dailyFixture(items, replies, initialDaily, preferences = {}, guard) {
+  let daily = initialDaily;
+  let used = 0;
+  const calls = { locks: 0, reservations: 0, rpm: 0 };
+  const prompts = [];
+  const load = fixture({
+    'next-auth': { getServerSession: async () => ({ user: { email } }) },
+    '@/lib/auth': {},
+    '@/lib/mongodb': { connectDB: async () => {} },
+    '@/models/Cloth': { Cloth: { find: () => ({
+      select() { return this; },
+      sort() { return this; },
+      lean: async () => items,
+    }) } },
+    '@/models/User': { User: {
+      findOneAndUpdate: filter => ({ select: async () => {
+        if (daily && filter['daily.day']?.$ne === daily.day) return null;
+        calls.locks++;
+        const before = { daily };
+        daily = { ...daily, lockUntil: new Date(Date.now() + 45000) };
+        return before;
+      } }),
+      findOne: () => ({ select: field => field === 'daily' ? { daily } : { lean: async () => preferences } }),
+      updateOne: async (_filter, update) => {
+        if (update.$set?.daily) daily = update.$set.daily;
+        if (update.$unset) delete daily.lockUntil;
+        if (Array.isArray(update)) {
+          calls.reservations++;
+          used++;
+        }
+        if (update.$inc) used += update.$inc['usage.refresh.count'];
+        return { matchedCount: 1 };
+      },
+    } },
+    '@/lib/geminiGuard': guard ?? { checkGeminiRpm: async () => {
+      calls.rpm++;
+      return { ok: true };
+    } },
+    '@/lib/gemini': { generateJson: async (_key, [{ text }]) => {
+      prompts.push(text);
+      return { selectedIds: replies.shift(), explanation: 'Model önerisi.' };
+    } },
+  });
+  const handler = load('@/app/api/daily/route').POST;
+  return { request: data => post(handler, data), used: () => used, calls, prompts, stored: () => daily };
+}
+
+const dailyPieces = [
+  { _id: 'top-a', category: 'top' }, { _id: 'top-b', category: 'top' },
+  { _id: 'bottom-a', category: 'bottom' }, { _id: 'bottom-b', category: 'bottom' },
+];
+
+test('daily refresh breaks A/B/A/B even when Gemini reverses the same pieces', async () => {
+  const api = dailyFixture(dailyPieces, [
+    ['p1', 'p3'], ['p2', 'p4'], ['p3', 'p1'], ['p4', 'p2'],
+  ]);
+  const seen = new Set();
+  let latest;
+  for (let i = 0; i < 4; i++) {
+    const response = await api.request({ refresh: i > 0 });
+    assert.equal(response.status, 200);
+    latest = await response.json();
+    assert.deepEqual(Object.keys(latest).sort(), ['day', 'explanation', 'ids']);
+    seen.add(latest.ids.join(','));
+    assert.equal(seen.size, i + 1);
+    assert.deepEqual(await (await api.request({ lookupOnly: true })).json(), latest);
+  }
+  assert.doesNotMatch(api.prompts[2], /top-a|bottom-a/);
+  assert.match(api.prompts[2], /\["p1","p3"\]/);
+  assert.match(api.prompts[2], /\["p2","p4"\]/);
+  const exhausted = await api.request({ refresh: true });
+  assert.equal(exhausted.status, 409);
+  assert.match((await exhausted.json()).error, /farklı bir kombin/);
+  assert.equal(api.stored().lockUntil, undefined);
+  assert.deepEqual(await (await api.request({})).json(), latest);
+  assert.equal(api.used(), 1);
+  assert.equal(api.prompts.length, 4);
+  assert.equal(api.calls.rpm, 4);
+  assert.equal(api.calls.reservations, 3);
+});
+
+test('exhausted daily refresh releases its lock without quota, RPM or Gemini calls', async () => {
+  const day = fixture()('@/lib/calendar').dayKey();
+  const cached = { day, ids: ['bottom-a', 'top-a'], explanation: 'Son öneri.' };
+  const api = dailyFixture([dailyPieces[0], dailyPieces[2]], [], cached);
+  assert.equal((await api.request({ refresh: true })).status, 409);
+  assert.deepEqual(api.stored(), cached);
+  assert.deepEqual(api.calls, { locks: 1, reservations: 0, rpm: 0 });
+  assert.equal(api.prompts.length, 0);
+  assert.equal(api.used(), 0);
+});
+
+test('daily refresh at request 13 refunds the reservation and unlocks the cached look', async t => {
+  stubGeminiGuardModels(t);
+  let count = 11;
+  mongoose.models.RpmBucket.findOneAndUpdate = async () => ({ count: ++count });
+  const guard = fixture()('@/lib/geminiGuard');
+  const api = dailyFixture(dailyPieces, [['p1', 'p3']], undefined, {}, guard);
+  const first = await api.request({});
+  assert.equal(first.status, 200);
+  const cached = await first.json();
+  const response = await api.request({ refresh: true });
+  assert.equal(response.status, 429);
+  assert.ok(Number(response.headers.get('Retry-After')) > 0);
+  assert.equal(count, 13);
+  assert.equal(api.calls.reservations, 1);
+  assert.equal(api.used(), 0);
+  assert.equal(api.prompts.length, 1);
+  assert.equal(api.stored().lockUntil, undefined);
+  assert.deepEqual(await (await api.request({})).json(), cached);
+});
+
+test('first refresh across Istanbul midnight is automatic and clears yesterday’s history', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-21T20:59:59Z') });
+  const api = dailyFixture(dailyPieces, [['p1', 'p3'], ['p2', 'p4'], ['p1', 'p3'], ['p2', 'p4']]);
+  await api.request({});
+  await api.request({ refresh: true });
+  assert.equal(api.stored().day, '2026-12-21');
+  assert.equal(api.calls.reservations, 1);
+  t.mock.timers.tick(1000);
+  const response = await api.request({ refresh: true });
+  assert.equal(response.status, 200);
+  assert.equal(api.stored().day, '2026-12-22');
+  assert.deepEqual(api.stored().history, []);
+  assert.equal(api.calls.reservations, 1);
+  assert.equal(api.calls.rpm, 3);
+  assert.equal((await api.request({ refresh: true })).status, 200);
+  assert.equal(api.calls.reservations, 2);
+});
+
+test('daily rejects invalid weather before locking and trims valid conditions', async () => {
+  const api = dailyFixture(dailyPieces, [['p1', 'p3']]);
+  for (const weather of [null, [], {}, { temp: '16' }, { temp: -101 }, { temp: 71 },
+    { condition: {} }, { condition: '  ' }, { condition: 'x'.repeat(101) }]) {
+    const response = await api.request({ refresh: true, weather });
+    assert.equal(response.status, 400);
+    assert.deepEqual(await response.json(), { error: 'Geçersiz hava durumu.' });
+  }
+  assert.deepEqual(api.calls, { locks: 0, reservations: 0, rpm: 0 });
+  assert.equal(api.prompts.length, 0);
+  const response = await api.request({ weather: { temp: 16, condition: ' açık ', icon: 'ignored-icon' } });
+  assert.equal(response.status, 200);
+  assert.match(api.prompts[0], /Hava: 16°C ve açık\n/);
+  assert.doesNotMatch(api.prompts[0], /ignored-icon/);
+});
+
+test('daily prompt includes the last 20 looks but still rejects older repeats and refunds once', async t => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const day = fixture()('@/lib/calendar').dayKey();
+  const tops = Array.from({ length: 22 }, (_, i) => ({ _id: 'shirt-' + i, category: 'top' }));
+  const history = tops.slice(0, 20).map(top => [top._id, 'pants']);
+  const api = dailyFixture([...tops, { _id: 'pants', category: 'bottom' }], [['p23', 'p1']], {
+    day, history, ids: ['shirt-20', 'pants'],
+  });
+  const response = await api.request({ refresh: true });
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).ids, ['shirt-21', 'pants']);
+  const promptHistory = api.prompts[0].split('\n').find(line => line.startsWith('Bugün gösterilen'));
+  assert.deepEqual(JSON.parse(promptHistory.slice(promptHistory.indexOf('['))),
+    Array.from({ length: 20 }, (_, i) => ['p' + (i + 2), 'p23']));
+  assert.deepEqual(warn.mock.calls.map(call => call.arguments), [
+    ['outfit fallback: already_shown', { shownCount: 21, usage: 'refresh' }],
+  ]);
+  assert.equal(api.calls.reservations, 1);
+  assert.equal(api.used(), 0);
+});
+
+test('modest daily refresh considers short and regular tops with suitable outerwear', async () => {
+  const day = fixture()('@/lib/calendar').dayKey();
+  const api = dailyFixture([
+    { _id: 'tunic', category: 'top', topLength: 'long' },
+    { _id: 'shirt', category: 'top', topLength: 'short' },
+    { _id: 'blouse', category: 'top', topLength: 'regular' },
+    { _id: 'pants', category: 'bottom' },
+    { _id: 'coat', category: 'outerwear' },
+  ], [['p2', 'p4', 'p5'], ['p3', 'p4', 'p5']], {
+    day, ids: ['tunic', 'coat', 'pants'],
+  }, { coveragePreference: 'modest' });
+  for (const top of ['shirt', 'blouse']) {
+    const response = await api.request({ refresh: true });
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).ids, [top, 'coat', 'pants']);
+  }
+  assert.equal((await api.request({ refresh: true })).status, 409);
+  assert.equal(api.prompts.length, 2);
+  assert.equal(api.used(), 2);
+});
+
+test('daily fallback remembers legacy cached ids and resets history on the next day', async t => {
+  const key = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = '';
+  t.after(() => { process.env.GEMINI_API_KEY = key; });
+  const day = fixture()('@/lib/calendar').dayKey();
+  const api = dailyFixture(dailyPieces, [], { day, ids: ['top-a', 'bottom-a'] });
+  const seen = new Set(['top-a,bottom-a']);
+  for (let i = 0; i < 3; i++) {
+    const response = await api.request({ refresh: true });
+    assert.equal(response.status, 200);
+    seen.add((await response.json()).ids.join(','));
+    assert.equal(seen.size, i + 2);
+  }
+  assert.equal((await api.request({ refresh: true })).status, 409);
+  api.stored().day = '2000-01-01';
+  assert.equal((await api.request({})).status, 200);
+  assert.equal(api.used(), 0);
+});
+
+test('daily alternatives preserve coverage and headscarf preferences when the base repeats', async () => {
+  const api = dailyFixture([
+    { _id: 'tunic', category: 'top', topLength: 'long' },
+    { _id: 'shirt', category: 'top', topLength: 'short' },
+    { _id: 'jeans', category: 'bottom' },
+    { _id: 'scarf-a', category: 'headscarf' },
+    { _id: 'scarf-b', category: 'headscarf' },
+  ], Array(3).fill(['p1', 'p3', 'p4']), undefined, { coveragePreference: 'modest', includeHeadscarf: true });
+  assert.deepEqual((await (await api.request({})).json()).ids, ['tunic', 'scarf-a', 'jeans']);
+  const next = await api.request({ refresh: true });
+  assert.deepEqual((await next.json()).ids, ['tunic', 'scarf-b', 'jeans']);
+  assert.equal((await api.request({ refresh: true })).status, 409);
+  assert.equal(api.used(), 0);
+});
+
 test('shopping-check refunds user shoppingCheck quota on photo error, global limit, and signAnalysis error without touching GeminiUsage', async t => {
   stubGeminiGuardModels(t);
   for (const mode of ['analyzeError', 'adviceDailyLimit', 'signError']) {
@@ -95,6 +400,7 @@ test('shopping-check refunds user shoppingCheck quota on photo error, global lim
       '@/lib/mongodb': { connectDB: async () => {} },
       '@/models/User': {
         User: {
+          findOne: () => ({ select: () => ({ lean: async () => ({}) }) }),
           updateOne: async (_filter, update) => {
             if (Array.isArray(update)) {
               userCount += 1;
@@ -254,6 +560,7 @@ test('generateOutfit refunds outfit and refresh usage when global 450 DailyLimit
       },
       '@/models/User': {
         User: {
+          findOne: () => ({ select: () => ({ lean: async () => ({}) }) }),
           updateOne: async (_filter, update) => {
             if (Array.isArray(update)) {
               count += 1;
@@ -568,7 +875,10 @@ test('RPM denial stops photo analysis, shopping returns local advice and busy ph
   };
   const load = fixture({
     ...routeMocks,
-    '@/models/User': { User: { updateOne: async () => ({ matchedCount: 1 }) } },
+    '@/models/User': { User: {
+      findOne: () => ({ select: () => ({ lean: async () => ({}) }) }),
+      updateOne: async () => ({ matchedCount: 1 }),
+    } },
   });
   const { GeminiRpmError, checkGeminiRpm } = load('@/lib/geminiGuard');
   const { analyzePhoto, parsePhoto } = load('@/lib/photo');

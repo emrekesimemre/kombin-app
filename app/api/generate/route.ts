@@ -1,10 +1,11 @@
-import { NextResponse } from "next/server";
-import { connectDB } from "@/lib/mongodb";
-import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
-import { DailyLimitError } from "@/lib/usage";
-import { generateOutfit, type WeatherInput } from "@/lib/outfit";
 import { acquireRequestLock, GeminiRpmError, releaseRequestLock } from "@/lib/geminiGuard";
+import { connectDB } from "@/lib/mongodb";
+import { generateOutfit } from "@/lib/outfit";
+import { DailyLimitError } from "@/lib/usage";
+import { parseWeather } from "@/lib/weather";
+import { getServerSession } from "next-auth";
+import { NextResponse } from "next/server";
 
 export async function POST(req: Request) {
   let lock: { id: string; token: string } | undefined;
@@ -30,15 +31,9 @@ export async function POST(req: Request) {
     if (mood.trim().length > 160) {
       return NextResponse.json({ error: "En fazla 160 karakter girebilirsin." }, { status: 400 });
     }
-    let weather: WeatherInput | undefined;
-    if (rawWeather !== undefined) {
-      const { temp, condition } = (rawWeather ?? {}) as Record<string, unknown>;
-      if ((temp === undefined && condition === undefined) ||
-          (temp !== undefined && (typeof temp !== "number" || !Number.isFinite(temp) || temp < -100 || temp > 70)) ||
-          (condition !== undefined && (typeof condition !== "string" || !condition.trim() || condition.length > 100))) {
-        return NextResponse.json({ error: "Geçersiz hava durumu." }, { status: 400 });
-      }
-      weather = { temp, condition: condition?.trim() };
+    const weather = parseWeather(rawWeather);
+    if (weather === null) {
+      return NextResponse.json({ error: "Geçersiz hava durumu." }, { status: 400 });
     }
 
     if (
